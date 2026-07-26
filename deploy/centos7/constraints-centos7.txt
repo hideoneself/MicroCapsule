@@ -1,0 +1,54 @@
+# ==================================================================
+# CentOS 7 (glibc 2.17) 依赖版本约束
+# ==================================================================
+# 作用：给 pip 下载/安装加一道"护栏"，避免解析到只发布了
+#       manylinux_2_24 / 2_28 / 2_34 标签的新版本——那些 wheel 在
+#       CentOS 7（glibc 2.17）上装不上，而内网离线环境无法临时补包。
+#
+# 用法（fetch_offline_deps.sh 已自动带上，无需手工指定）：
+#     pip download -r requirements.txt -c deploy/centos7/constraints-centos7.txt ...
+#
+# 说明：
+#   - 这里只约束"已知会踩坑"的包，其余交给 pip 自行解析。
+#   - 本文件是 constraints 而非 requirements：只限定版本范围，不会
+#     把这些包变成直接依赖。因此即使某个包在当前配置下用不到，
+#     写在这里也是安全的。
+#   - 用范围而非精确 pin，是为了给 pip 留出回溯空间：配合
+#     --only-binary=:all: 与 --platform manylinux2014_x86_64，
+#     pip 会在范围内自动挑出有 CentOS 7 兼容 wheel 的最新版本。
+#
+# 校验：备料完成后运行 check_offline_deps.py，退出码为 0 才算通过。
+# ==================================================================
+
+# --- greenlet ---------------------------------------------------
+# SQLAlchemy 2.x 在 x86_64 上把 greenlet 列为强制依赖。
+# 实测：3.5.3 仅提供 manylinux_2_24 / 2_28 wheel（需 glibc>=2.24），
+#       在 CentOS 7 上直接导致平台依赖整体安装失败。
+# 3.0.x / 3.1.x 提供 manylinux2014（glibc 2.17）wheel。
+greenlet>=3.0,<3.2
+
+# --- pandas -----------------------------------------------------
+# 微应用 new-chat-orc 依赖 pandas。
+# 实测：2.3.3 仅提供 manylinux_2_24 / 2_28 wheel。
+# 2.2.x 提供 manylinux2014 wheel，且已支持 numpy 2.x。
+pandas>=2.0,<2.3
+
+# --- numpy ------------------------------------------------------
+# 与 pandas 2.2.x 搭配；2.2.x 仍提供 manylinux2014 wheel。
+# numpy 2.3 起不再支持 Python 3.10，此上界同时避免解析冲突。
+numpy<2.3
+
+# ==================================================================
+# 以下包在当前版本已确认提供 manylinux2014 (glibc 2.17) wheel，
+# 无需约束，仅作记录，便于将来升级时对照排查：
+#   cryptography 49.0.0   cp39-abi3-manylinux2014_x86_64      ✓
+#   bcrypt       5.0.0    cp39-abi3-manylinux2014_x86_64      ✓
+#   SQLAlchemy   2.0.27   cp310-manylinux_2_17_x86_64         ✓
+#   pydantic_core2.46.4   cp310-manylinux_2_17_x86_64         ✓
+#   oracledb     4.0.1    cp310-manylinux2014_x86_64          ✓
+#   uvloop / watchfiles / websockets / httptools / pyyaml /
+#   markupsafe / charset_normalizer / cffi                    ✓
+#
+# 注意：升级任何一个包之后，都请重新跑一次 check_offline_deps.py，
+#       上游随时可能在新版本里抬高 glibc 要求。
+# ==================================================================

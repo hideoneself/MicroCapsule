@@ -1,0 +1,20 @@
+# MicroCapsule backend core dependencies
+# Only direct dependencies are listed; transitive ones resolved by pip.
+# Micro-app dependencies (flask/pandas/oracledb etc.) are declared in each
+# micro-app's own requirements.txt and installed offline via packages/*.whl.
+
+# Web framework
+fastapi==0.109.2
+uvicorn[standard]==0.27.1
+python-multipart==0.0.6
+
+# Database ORM and migrations
+sqlalchemy==2.0.27
+alembic==1.13.1
+
+# Authentication (JWT + bcrypt)
+python-jose[cryptography]==3.3.0
+bcrypt>=4.0.0
+
+# HTTP client
+requests==2.31.0

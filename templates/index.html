@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>微舱 MicroCapsule - 离线微应用托管平台</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <div id="app">
+        <!-- 侧边导航 -->
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-header">
+                <div class="logo">
+                    <span class="logo-icon">◈</span>
+                    <span class="logo-text">微舱</span>
+                </div>
+                <div class="logo-subtitle">MicroCapsule</div>
+            </div>
+            <nav class="sidebar-nav" id="sidebar-nav">
+                <a class="nav-item active" data-page="dashboard" href="#">
+                    <span class="nav-icon">◉</span> <span>仪表盘</span>
+                </a>
+                <a class="nav-item" data-page="market" href="#" id="nav-market">
+                    <span class="nav-icon">⊕</span> <span>应用市场</span>
+                </a>
+                <a class="nav-item" data-page="upload" href="#" id="nav-upload">
+                    <span class="nav-icon">◎</span> <span>上传应用</span>
+                </a>
+                <a class="nav-item" data-page="tasks" href="#" id="nav-tasks">
+                    <span class="nav-icon">⏰</span> <span>定时任务</span>
+                </a>
+                <a class="nav-item" data-page="admin-users" href="#" id="nav-admin">
+                    <span class="nav-icon">⚙</span> <span>系统管理</span>
+                </a>
+                <a class="nav-item" data-page="admin-logs" href="#" id="nav-admin-logs">
+                    <span class="nav-icon">📋</span> <span>平台日志</span>
+                </a>
+                <a class="nav-item" data-page="upgrade" href="#" id="nav-upgrade">
+                    <span class="nav-icon">⬆</span> <span>平台升级</span>
+                </a>
+            </nav>
+            <!-- 系统时钟 -->
+            <div class="sidebar-clock" id="sidebar-clock">
+                <span class="clock-time" id="clock-time">--:--:--</span>
+                <span class="clock-date" id="clock-date">----年--月--日</span>
+            </div>
+            <div class="sidebar-footer" id="sidebar-footer">
+                <div class="user-info">
+                    <div class="user-avatar" id="user-avatar">U</div>
+                    <div class="user-details">
+                        <div class="user-name" id="user-name">未登录</div>
+                        <div class="user-role" id="user-role">-</div>
+                    </div>
+                </div>
+                <div class="user-menu-container" id="user-menu-container">
+                    <button class="btn btn-sm" id="btn-user-settings" title="用户设置" style="padding:4px 7px;font-size:15px;background:none;border:1px solid var(--border-color);border-radius:6px;color:var(--text-muted);cursor:pointer;line-height:1;">⚙</button>
+                    <div class="user-dropdown hidden" id="user-dropdown">
+                        <div class="dropdown-item" id="dropdown-change-pwd">
+                            <span class="dropdown-icon">🔑</span> 修改密码
+                        </div>
+                        <div class="dropdown-divider"></div>
+                        <div class="dropdown-item" id="dropdown-logout">
+                            <span class="dropdown-icon">🚪</span> 退出登录
+                        </div>
+                    </div>
+                </div>
+                <button class="btn-logout" id="btn-logout" title="退出登录">→</button>
+            </div>
+        </aside>
+
+        <!-- 主内容区 -->
+        <main class="main-content" id="main-content">
+
+            <!-- ===================== 仪表盘 ===================== -->
+            <section class="page active" id="page-dashboard">
+                <div class="page-header">
+                    <h1>仪表盘</h1>
+                    <p class="page-desc">微舱平台运行概览</p>
+                </div>
+                <div class="stats-grid" id="stats-grid">
+                    <div class="stat-card"><div class="stat-icon">📦</div><div class="stat-value" id="stat-apps">-</div><div class="stat-label">应用总数</div></div>
+                    <div class="stat-card"><div class="stat-icon">▶</div><div class="stat-value" id="stat-running">-</div><div class="stat-label">运行中</div></div>
+                    <div class="stat-card"><div class="stat-icon">👤</div><div class="stat-value" id="stat-users">-</div><div class="stat-label">用户数</div></div>
+                    <div class="stat-card"><div class="stat-icon">📄</div><div class="stat-value" id="stat-logs">-</div><div class="stat-label">日志条目</div></div>
+                </div>
+                <div class="quick-actions" id="dashboard-actions">
+                    <button id="btn-dash-market" class="btn btn-primary" onclick="navigate('market')">⊕ 浏览应用市场</button>
+                    <button id="btn-dash-upload" class="btn btn-outline" onclick="navigate('upload')">◎ 上传新应用</button>
+                    <button class="btn btn-outline" onclick="refreshCurrentPage()">↻ 刷新数据</button>
+                </div>
+                <div class="section-header"><h2>最近更新</h2></div>
+                <div class="table-container"><table class="data-table" id="recent-apps"><thead><tr><th>应用ID</th><th>名称</th><th>版本</th><th>状态</th><th class="col-actions">操作</th></tr></thead><tbody></tbody></table></div>
+            </section>
+
+            <!-- ===================== 应用市场 ===================== -->
+            <section class="page" id="page-market">
+                <div class="page-header">
+                    <h1>应用市场</h1>
+                    <p class="page-desc">浏览和管理所有微应用</p>
+                    <div class="search-bar">
+                        <input type="text" id="market-search" placeholder="搜索应用名称或ID..." />
+                        <button id="btn-search" class="btn btn-primary">搜索</button>
+                    </div>
+                    <div class="filter-tabs" id="filter-tabs">
+                        <button class="filter-tab active" data-filter="all">全部</button>
+                        <button class="filter-tab" data-filter="running">运行中</button>
+                        <button class="filter-tab" data-filter="stopped">已停止</button>
+                        <button class="filter-tab" data-filter="error">异常</button>
+                    </div>
+                </div>
+                <div class="app-grid" id="app-grid"></div>
+                <div class="pagination" id="market-pagination"></div>
+            </section>
+
+            <!-- ===================== 应用详情 ===================== -->
+            <section class="page" id="page-detail">
+                <div class="page-header">
+                    <button class="btn btn-text" id="btn-back-market">← 返回市场</button>
+                    <h1 id="detail-name">应用详情</h1>
+                    <p class="page-desc" id="detail-desc"></p>
+                </div>
+                <div class="detail-grid">
+                    <div class="detail-card info-card">
+                        <h3>基本信息</h3>
+                        <div class="info-grid" id="detail-info"></div>
+                    </div>
+                    <div class="detail-card actions-card">
+                        <h3>生命周期管理</h3>
+                        <div class="action-group" id="detail-actions"></div>
+                    </div>
+                    <div class="detail-card" style="grid-column:1/-1;">
+                        <h3>ENV 环境变量</h3>
+                        <div class="log-toolbar">
+                            <button class="btn btn-sm" id="btn-load-env">加载</button>
+                            <button class="btn btn-sm btn-primary" id="btn-save-env">保存</button>
+                        </div>
+                        <textarea id="app-runtime-env"
+                            style="width:100%;height:150px;background:#0a0f1a;color:#e2e8f0;border:1px solid var(--border-color);border-radius:6px;padding:12px;font-family:Consolas,Monaco,monospace;font-size:12px;resize:vertical;"
+                            placeholder="API_KEY=your_key_here&#10;DB_HOST=192.168.1.100&#10;DB_PORT=1521&#10;LOG_LEVEL=DEBUG"></textarea>
+                        <p id="env-status" style="margin-top:6px;font-size:12px;color:var(--text-muted);"></p>
+                    </div>
+                    <div class="detail-card" style="grid-column:1/-1;">
+                        <h3>JSON 运行时配置</h3>
+                        <div class="log-toolbar">
+                            <button class="btn btn-sm" id="btn-load-config">加载</button>
+                            <button class="btn btn-sm btn-primary" id="btn-save-config">保存</button>
+                        </div>
+                        <textarea id="app-runtime-config"
+                            style="width:100%;height:150px;background:#0a0f1a;color:#e2e8f0;border:1px solid var(--border-color);border-radius:6px;padding:12px;font-family:Consolas,Monaco,monospace;font-size:12px;resize:vertical;"
+                            placeholder="{&quot;api&quot;: {&quot;base_url&quot;: &quot;&quot;}}"></textarea>
+                        <p id="config-status" style="margin-top:6px;font-size:12px;color:var(--text-muted);"></p>
+                    </div>
+                    <div class="detail-card logs-card">
+                        <h3>应用程序运行日志</h3>
+                        <div class="log-toolbar">
+                            <button class="btn btn-sm" id="btn-refresh-logs">↻ 刷新</button>
+                            <button class="btn btn-sm" id="btn-clear-logs">✕ 清除</button>
+                        </div>
+                        <div class="log-container" id="log-container">
+                            <pre id="log-output"><code>暂无日志</code></pre>
+                        </div>
+                    </div>
+                    <div class="detail-card scan-card">
+                        <h3>安全扫描</h3>
+                        <button class="btn btn-sm" id="btn-scan">🔍 执行扫描</button>
+                        <div id="scan-results" style="margin-top:10px;"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ===================== 上传应用 ===================== -->
+            <section class="page" id="page-upload">
+                <div class="page-header">
+                    <h1>上传微应用</h1>
+                    <p class="page-desc">上传符合规范的 ZIP 压缩包</p>
+                </div>
+                <div class="upload-card">
+                    <div class="upload-zone" id="upload-zone">
+                        <div class="upload-icon-wrap"><span class="upload-icon">📦</span></div>
+                        <p>拖拽 ZIP 文件到此处，或点击选择</p>
+                        <input type="file" id="file-input" accept=".zip" hidden />
+                        <button class="btn btn-primary" id="btn-select-file">选择文件</button>
+                        <div class="upload-hint">支持 .zip 格式，最大 50MB</div>
+                    </div>
+                    <div id="upload-info" class="upload-info hidden">
+                        <div class="upload-filename" id="upload-filename"></div>
+                        <div class="upload-progress"><div class="progress-bar" id="upload-progress-bar"></div></div>
+                        <div class="upload-percent" id="upload-percent">0%</div>
+                        <div class="upload-status-msg" id="upload-status"></div>
+                    </div>
+                    <div class="upload-requirements">
+                        <h4>ZIP 包规范要求</h4>
+                        <ul>
+                            <li><code>main.py</code> — 主入口文件，必须包含 <code>run()</code> 函数</li>
+                            <li><code>config.json</code> — 应用元数据与资源配额配置</li>
+                            <li><code>requirements.txt</code> —（可选）第三方依赖声明</li>
+                            <li><code>packages/*.whl</code> —（可选）离线 Wheel 依赖包</li>
+                        </ul>
+                    </div>
+                    <div class="upload-history" id="upload-history">
+                        <h4>上传记录</h4>
+                        <div id="upload-history-list"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ===================== 系统管理 ===================== -->
+            <section class="page" id="page-admin-users">
+                <div class="page-header">
+                    <h1>系统管理</h1>
+                    <p class="page-desc">用户与系统管理</p>
+                </div>
+                <div class="admin-section">
+                    <h3 style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text-primary);">用户管理</h3>
+                    <div class="admin-toolbar" style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;align-items:center;">
+                        <button class="btn btn-primary" id="btn-create-user">+ 创建用户</button>
+                        <input type="text" id="admin-user-search" placeholder="搜索用户名..." style="padding:7px 12px;border-radius:6px;border:1px solid var(--border-color);background:var(--navy-700);color:var(--text-primary);font-size:13px;outline:none;max-width:220px;flex:1;" />
+                    </div>
+                    <div class="table-container">
+                        <table class="data-table" id="admin-users-table">
+                            <thead><tr><th>ID</th><th>用户名</th><th>显示名</th><th>角色</th><th>创建时间</th><th>密码</th><th class="col-actions">操作</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ===================== 定时任务 ===================== -->
+            <section class="page" id="page-tasks">
+                <div class="page-header">
+                    <h1>定时任务</h1>
+                    <p class="page-desc">管理微应用的定时启动计划</p>
+                </div>
+                <div class="admin-section">
+                    <div class="admin-toolbar" style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;align-items:center;">
+                        <button class="btn btn-primary" id="btn-create-task">+ 新建定时任务</button>
+                    </div>
+                    <div class="table-container">
+                        <table class="data-table" id="tasks-table">
+                            <thead><tr><th>ID</th><th>应用</th><th>时间</th><th>周期</th><th>状态</th><th>最后执行</th><th>描述</th><th class="col-actions">操作</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ===================== 平台日志 ===================== -->
+            <section class="page" id="page-admin-logs">
+                <div class="page-header">
+                    <h1>平台日志</h1>
+                    <p class="page-desc">查看平台运行日志和微应用日志文件</p>
+                    <div class="log-toolbar" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                        <button class="btn btn-sm" id="btn-refresh-platform-logs">↻ 刷新</button>
+                        <select id="platform-log-select" style="background:var(--navy-700);color:var(--text-primary);border:1px solid var(--border-color);padding:5px 10px;border-radius:6px;font-size:12px;">
+                            <option value="platform.log">平台日志 (platform.log)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="log-container" style="max-height:calc(100vh - 220px);overflow-y:auto;background:#0a0f1a;border:1px solid var(--border-color);border-radius:8px;padding:20px;width:100%;">
+                    <pre id="platform-log-output" style="font-family:Consolas,Monaco,Courier New,monospace;font-size:13px;line-height:1.6;color:var(--gray-300);white-space:pre-wrap;word-break:break-all;margin:0;padding:4px 0;"><code>点击刷新加载日志...</code></pre>
+                </div>
+            </section>
+
+            <!-- ===================== 平台升级 ===================== -->
+            <section class="page" id="page-upgrade">
+                <div class="page-header">
+                    <h1>平台升级</h1>
+                    <p class="page-desc">上传新版平台离线包，暂存校验后一键升级；支持备份回滚</p>
+                    <div class="log-toolbar" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                        <button class="btn btn-sm" id="btn-refresh-upgrade">↻ 刷新</button>
+                        <span style="font-size:13px;color:var(--text-muted);">当前版本：</span>
+                        <span id="upgrade-current-version" style="font-size:14px;font-weight:700;color:var(--cyan-400);">-</span>
+                    </div>
+                </div>
+
+                <!-- 1. 上传升级包 -->
+                <div class="admin-section" style="margin-bottom:18px;">
+                    <h3 style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text-primary);">① 上传升级包</h3>
+                    <div class="upload-zone" id="upgrade-upload-zone" style="cursor:pointer;">
+                        <div class="upload-icon-wrap"><span class="upload-icon">⬆</span></div>
+                        <p>拖拽平台升级包到此处，或点击选择（build_dist.py 生成的 platform_dist.tar.gz）</p>
+                        <input type="file" id="upgrade-file-input" accept=".tar.gz,.tgz" hidden />
+                        <button class="btn btn-primary" id="btn-upgrade-select">选择文件</button>
+                        <div class="upload-hint">支持 .tar.gz / .tgz 格式</div>
+                    </div>
+                    <div id="upgrade-upload-info" class="upload-info hidden">
+                        <div class="upload-filename" id="upgrade-upload-filename"></div>
+                        <div class="upload-progress"><div class="progress-bar" id="upgrade-progress-bar"></div></div>
+                        <div class="upload-percent" id="upgrade-upload-percent">0%</div>
+                        <div class="upload-status-msg" id="upgrade-upload-status"></div>
+                    </div>
+                </div>
+
+                <!-- 2. 待应用的升级包 -->
+                <div class="admin-section" style="margin-bottom:18px;">
+                    <h3 style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text-primary);">② 待应用升级</h3>
+                    <div id="upgrade-pending-box">
+                        <div style="font-size:13px;color:var(--text-muted);padding:8px 0;">暂无待应用的升级包</div>
+                    </div>
+                </div>
+
+                <!-- 3. 历史备份与回滚 -->
+                <div class="admin-section" style="margin-bottom:18px;">
+                    <h3 style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text-primary);">③ 历史备份（可回滚）</h3>
+                    <div class="table-container">
+                        <table class="data-table" id="upgrade-backups-table">
+                            <thead><tr><th>备份文件</th><th>版本</th><th>大小</th><th>创建时间</th><th class="col-actions">操作</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 4. 升级执行日志 -->
+                <div class="admin-section">
+                    <h3 style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text-primary);">④ 升级执行日志</h3>
+                    <div class="log-toolbar" style="margin-bottom:8px;">
+                        <button class="btn btn-sm" id="btn-refresh-upgrade-log">↻ 刷新日志</button>
+                    </div>
+                    <div class="log-container" style="max-height:320px;overflow-y:auto;background:#0a0f1a;border:1px solid var(--border-color);border-radius:8px;padding:16px;width:100%;">
+                        <pre id="upgrade-log-output" style="font-family:Consolas,Monaco,Courier New,monospace;font-size:12px;line-height:1.6;color:var(--gray-300);white-space:pre-wrap;word-break:break-all;margin:0;"><code>（暂无升级日志）</code></pre>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+
+        <!-- 登录模态框 -->
+        <div class="modal-overlay" id="login-modal">
+            <div class="modal">
+                <div class="modal-header"><h2>登录微舱</h2></div>
+                <div class="modal-body">
+                    <div class="form-tabs">
+                        <button class="tab active" data-tab="login">登录</button>
+                        <button class="tab" data-tab="register">注册</button>
+                    </div>
+                    <form id="login-form" class="auth-form active">
+                        <div class="form-group"><label>用户名</label><input type="text" id="login-username" required /></div>
+                        <div class="form-group"><label>密码</label><input type="password" id="login-password" required /></div>
+                        <button type="submit" class="btn btn-primary btn-full">登录</button>
+                        <p class="form-error" id="login-error"></p>
+                    </form>
+                    <form id="register-form" class="auth-form">
+                        <div class="form-group"><label>用户名</label><input type="text" id="reg-username" required /></div>
+                        <div class="form-group"><label>密码</label><input type="password" id="reg-password" required /></div>
+                        <div class="form-group"><label>显示名称</label><input type="text" id="reg-display" /></div>
+                        <div class="form-group hidden"><label>角色</label>
+                            <select id="reg-role"><option value="user">普通用户</option></select>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-full">注册</button>
+                        <p class="form-error" id="reg-error"></p>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- 创建用户模态框 -->
+        <div class="modal-overlay hidden" id="create-user-modal">
+            <div class="modal">
+                <div class="modal-header">
+                    <h2>创建用户</h2>
+                    <button class="modal-close" id="btn-modal-close">×</button>
+                </div>
+                <div class="modal-body">
+                    <form id="create-user-form">
+                        <div class="form-group"><label>用户名</label><input type="text" id="cu-username" required /></div>
+                        <div class="form-group"><label>密码</label><input type="password" id="cu-password" required minlength="6" /></div>
+                        <div class="form-group"><label>显示名称</label><input type="text" id="cu-display" /></div>
+                        <div class="form-group"><label>角色</label>
+                            <select id="cu-role">
+                                <option value="user">普通用户</option>
+                                <option value="developer">开发者</option>
+                                <option value="admin">管理员</option>
+                            </select>
+                        </div>
+                        <div style="display:flex;gap:8px;margin-top:16px">
+                            <button type="submit" class="btn btn-primary btn-full">创建</button>
+                            <button type="button" class="btn btn-full" id="btn-cancel-create">取消</button>
+                        </div>
+                        <p class="form-error" id="cu-error"></p>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- 修改密码模态框（首次登录强制弹出） -->
+        <div class="modal-overlay hidden" id="change-password-modal">
+            <div class="modal">
+                <div class="modal-header">
+                    <h2>修改密码</h2>
+                    <button class="modal-close" id="cp-modal-close">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p id="cp-warning" class="hidden" style="font-size:13px;color:var(--orange-400);margin-bottom:16px;">⚠️ 您正在使用默认密码，请先设置新密码后才能使用平台。</p>
+                    <form id="change-password-form">
+                        <div class="form-group"><label>原密码</label><input type="password" id="cp-old" required /></div>
+                        <div class="form-group"><label>新密码（至少 6 位）</label><input type="password" id="cp-new" required minlength="6" /></div>
+                        <div class="form-group"><label>确认新密码</label><input type="password" id="cp-confirm" required minlength="6" /></div>
+                        <button type="submit" class="btn btn-primary btn-full">修改密码</button>
+                        <p class="form-error" id="cp-error"></p>
+                    </form>
+                    <div style="display:flex;gap:8px;margin-top:12px;" id="cp-cancel-row" class="hidden">
+                        <button type="button" class="btn btn-full" id="btn-cancel-change-pwd">取消</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ===================== 新建/编辑定时任务模态框 ===================== -->
+        <div class="modal-overlay hidden" id="task-modal">
+            <div class="modal">
+                <div class="modal-header">
+                    <h2 id="task-modal-title">新建定时任务</h2>
+                    <button class="modal-close" id="btn-task-modal-close">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <form id="task-form">
+                        <div class="form-group">
+                            <label>选择应用</label>
+                            <select id="task-app-id" required>
+                                <option value="">-- 请选择 --</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>启动时间（时：分）</label>
+                            <div style="display:flex;gap:8px;">
+                                <select id="task-hour" style="flex:1;padding:9px 12px;border-radius:6px;border:1px solid var(--border-color);background:var(--navy-800);color:var(--text-primary);font-size:13px;outline:none;">
+
+                                </select>
+                                <span style="color:var(--text-muted);line-height:40px;">:</span>
+                                <select id="task-minute" style="flex:1;padding:9px 12px;border-radius:6px;border:1px solid var(--border-color);background:var(--navy-800);color:var(--text-primary);font-size:13px;outline:none;">
+
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label>运行周期</label>
+                            <select id="task-dow" style="width:100%;padding:9px 12px;border-radius:6px;border:1px solid var(--border-color);background:var(--navy-800);color:var(--text-primary);font-size:13px;outline:none;">
+                                <option value="*">每天</option>
+                                <option value="0,1,2,3,4">工作日（周一至周五）</option>
+                                <option value="5,6">周末</option>
+                                <option value="0">每周一</option>
+                                <option value="1">每周二</option>
+                                <option value="2">每周三</option>
+                                <option value="3">每周四</option>
+                                <option value="4">每周五</option>
+                                <option value="5">每周六</option>
+                                <option value="6">每周日</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>备注描述</label>
+                            <input type="text" id="task-desc" placeholder="可选，如：日报数据生成" />
+                        </div>
+                        <div style="display:flex;gap:8px;margin-top:16px">
+                            <button type="submit" class="btn btn-primary btn-full" id="btn-task-save">保存</button>
+                            <button type="button" class="btn btn-full" id="btn-task-cancel">取消</button>
+                        </div>
+                        <p class="form-error" id="task-error"></p>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- ===================== 重置密码模态框（管理员） ===================== -->
+        <div class="modal-overlay hidden" id="reset-password-modal">
+            <div class="modal" style="width:480px;">
+                <div class="modal-header">
+                    <h2>重置密码</h2>
+                    <button class="modal-close" id="btn-rp-close">&times;</button>
+                </div>
+                <div class="modal-body">
+                    <p style="font-size:13px;color:var(--orange-400);margin-bottom:12px;">
+                        &#x26a0;&#xfe0f; 新密码仅显示一次，关闭后无法再次查看，请立即复制保存。
+                    </p>
+                    <div class="form-group">
+                        <label>用户名</label>
+                        <div id="rp-username" style="padding:9px 12px;background:var(--navy-800);border:1px solid var(--border-color);border-radius:6px;font-size:14px;font-weight:600;"></div>
+                    </div>
+                    <div class="form-group">
+                        <label>新密码</label>
+                        <div style="display:flex;gap:8px;align-items:center;">
+                            <input type="text" id="rp-new-password" readonly
+                                style="flex:1;padding:9px 12px;border-radius:6px;border:1px solid var(--cyan-400);background:var(--navy-800);color:var(--cyan-400);font-family:Consolas,monospace;font-size:18px;font-weight:700;letter-spacing:2px;text-align:center;outline:none;" />
+                            <button class="btn btn-sm" id="btn-rp-copy" title="复制密码" style="font-size:16px;padding:9px 14px;">&#x1f4cb;</button>
+                        </div>
+                        <p style="font-size:11px;color:var(--text-muted);margin-top:4px;">密码包含大小写字母和数字，共16位</p>
+                    </div>
+                    <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end;">
+                        <button class="btn btn-primary btn-full" id="btn-rp-close2" style="max-width:120px;">我已保存</button>
+                    </div>
+                    <p class="form-error" id="rp-error"></p>
+                </div>
+            </div>
+        </div>
+        <!-- 全局提示 -->
+        <div class="toast-container" id="toast-container"></div>
+    </div>
+
+    <script src="/static/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+[database]
+; 数据库连接字符串 - 支持平滑演进
+; SQLite:   sqlite:///./data/platform.db
+; MySQL:    mysql+pymysql://user:pass@host:3306/platform
+; Oracle:   oracle+oracledb://user:pass@host:1521/service
+connection = sqlite:///./data/platform.db
+
+[platform]
+; 平台基础路径（相对路径基于 backend/ 目录）
+apps_dir = ./apps
+uploads_dir = ./uploads
+logs_dir = ./logs
+data_dir = ./data
+; 平台升级包暂存与备份目录（可选，缺省为 ./data/upgrades）
+upgrade_dir = ./data/upgrades
+
+; 日志保留天数（可选，缺省 30）：平台日志按日切分，仅保留最近 N 天，超期自动删除
+log_retention_days = 30
+
+; 微应用资源限制（默认）
+default_max_memory_mb = 2048
+default_max_cpu_time_s = 300
+
+[security]
+; 静态扫描启用（上传微应用时进行 AST 静态安全扫描）
+static_scan_enabled = true
+
+[server]
+host = 0.0.0.0
+port = 8080
+; secret_key 留空时，首次启动会自动生成随机密钥并写回本文件
+secret_key =

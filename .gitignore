@@ -1,0 +1,60 @@
+# ==================================================================
+# 微舱（MicroCapsule）.gitignore
+# ==================================================================
+
+# ---- 运行时数据（每台部署机各不相同，不应入库）----
+data/
+logs/
+uploads/
+*.db
+*.db-wal
+*.db-shm
+
+# ---- 虚拟环境与缓存 ----
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# ---- 本地配置 ----
+# config.ini 首次启动会自动写入随机 secret_key，属于机器本地密钥，切勿提交。
+# 仓库中保留 config.ini.example 作为模板。
+config.ini
+
+# ---- 用户部署的微应用 ----
+# apps/ 下是各单位自行上传的业务微应用（含其业务数据与离线依赖），
+# 不属于平台代码；平台启动时会自动创建该目录。
+apps/
+
+# ---- 离线依赖与预编译运行时 ----
+# 体积大且均为可重新生成的产物：
+#   wheels/                   由 deploy/centos7/fetch_offline_deps.sh 生成
+#   python310_prebuilt.tar.gz 由 deploy/centos7/prepare_offline_env_centos7.sh 生成
+# 建议通过 GitHub Releases 作为附件分发，而不是塞进 git 历史。
+wheels/
+python310_prebuilt.tar.gz
+deploy/centos7/offline/
+# 任何位置的 wheel / 源码分发包（包括误放在仓库根目录的）
+*.whl
+*.tgz
+
+# ---- 构建产物 ----
+dist/
+build/
+platform_dist.tar.gz
+*.tar.gz
+*.zip
+
+# ---- 编辑器 / 操作系统 ----
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# ---- 临时目录 ----
+_mc_cleanup_delete_me/
