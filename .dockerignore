@@ -1,0 +1,12 @@
+.git
+.agents
+.codex
+__pycache__
+*.pyc
+tests/
+data/
+logs/
+uploads/
+apps/
+python-src/
+centos-rpms/

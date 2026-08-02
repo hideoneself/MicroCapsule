@@ -29,6 +29,10 @@ class User(Base):
     )
     display_name: Mapped[str] = mapped_column(String(64), default="")
     password_changed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # 密码版本号：修改密码/重置密码时递增，使旧 JWT 立即失效
+    password_version: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1"
+    )
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, default=utcnow
     )
@@ -40,9 +44,10 @@ class User(Base):
 
     def set_password(self, password: str):
         """设置密码（bcrypt 哈希）"""
-        self._password_hash = bcrypt.hashpw(
-            password.encode("utf-8"), bcrypt.gensalt()
-        ).decode("utf-8")
+        pwd_bytes = password.encode("utf-8")
+        if len(pwd_bytes) > 72:
+            raise ValueError("密码不能超过 72 字节")
+        self._password_hash = bcrypt.hashpw(pwd_bytes, bcrypt.gensalt()).decode("utf-8")
 
     def verify_password(self, password: str) -> bool:
         """验证密码"""

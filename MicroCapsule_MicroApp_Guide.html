@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>微舱（MicroCapsule）微应用开发指南 v1.1.0</title>
+<style>
+  :root {
+    --bg: #f8f9fa;
+    --fg: #1a1a2e;
+    --accent: #0d6efd;
+    --accent-light: #e7f0ff;
+    --border: #dee2e6;
+    --code-bg: #f4f5f7;
+    --table-alt: #f8f9fa;
+    --warn-bg: #fff3cd;
+    --warn-border: #ffc107;
+    --green-bg: #d1e7dd;
+    --red-bg: #f8d7da;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    line-height: 1.7;
+    font-size: 15px;
+  }
+  .container { max-width: 960px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1, h2, h3 { color: #0d1b2a; margin-top: 1.8em; margin-bottom: 0.6em; font-weight: 600; }
+  h1 { font-size: 1.9em; margin-top: 0.3em; border-bottom: 2px solid var(--accent); padding-bottom: 0.3em; }
+  h2 { font-size: 1.4em; border-left: 4px solid var(--accent); padding-left: 10px; }
+  h3 { font-size: 1.15em; }
+  p, li { margin-bottom: 0.5em; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    background: var(--code-bg);
+    color: #d63384;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 0.9em;
+    font-family: "SF Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
+  }
+  pre {
+    background: #1e1e2e;
+    color: #cdd6f4;
+    padding: 16px;
+    border-radius: 8px;
+    overflow-x: auto;
+    font-size: 13px;
+    line-height: 1.5;
+    margin: 12px 0;
+  }
+  pre code {
+    background: transparent;
+    color: inherit;
+    padding: 0;
+    border-radius: 0;
+    font-size: inherit;
+  }
+  blockquote {
+    border-left: 4px solid var(--accent);
+    background: var(--accent-light);
+    padding: 12px 16px;
+    margin: 12px 0;
+    border-radius: 0 6px 6px 0;
+  }
+  blockquote.warn {
+    border-left-color: var(--warn-border);
+    background: var(--warn-bg);
+  }
+  blockquote.success {
+    border-left-color: #198754;
+    background: var(--green-bg);
+  }
+  blockquote.danger {
+    border-left-color: #dc3545;
+    background: var(--red-bg);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0;
+    font-size: 14px;
+  }
+  th, td {
+    border: 1px solid var(--border);
+    padding: 8px 12px;
+    text-align: left;
+  }
+  th {
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
+  tr:nth-child(even) { background: var(--table-alt); }
+  ul, ol { padding-left: 1.5em; margin: 8px 0; }
+  .toc { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 20px 24px; margin: 20px 0; }
+  .toc h3 { margin-top: 0; }
+  .toc ul { list-style: none; padding-left: 0; }
+  .toc ul ul { padding-left: 1.5em; }
+  .toc a { display: block; padding: 3px 0; }
+  .header { background: linear-gradient(135deg, #0d1b2a, #1b3a5c); color: #fff; padding: 40px 0; text-align: center; }
+  .header h1 { color: #fff; border-bottom: none; font-size: 2em; margin: 0; padding: 0; }
+  .header p { color: #a0b4c8; margin-top: 8px; font-size: 14px; }
+  .footer { text-align: center; padding: 30px 0; color: #9ca3af; font-size: 13px; border-top: 1px solid var(--border); margin-top: 40px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; }
+  .badge-right { background: var(--green-bg); color: #0f5132; }
+  .badge-wrong { background: var(--red-bg); color: #842029; }
+  .badge-high { background: var(--red-bg); color: #842029; }
+  .badge-med { background: #fff3cd; color: #664d03; }
+  .badge-low { background: var(--accent-light); color: #0a58ca; }
+  .badge-info { background: #e2e3e5; color: #41464b; }
+  .diagram {
+    background: #1e1e2e;
+    color: #cdd6f4;
+    padding: 14px;
+    border-radius: 8px;
+    font-family: "SF Mono", "Fira Code", Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: pre;
+    overflow-x: auto;
+    margin: 12px 0;
+  }
+  @media (max-width: 640px) {
+    .container { padding: 20px 12px 40px; }
+    table { font-size: 12px; }
+    th, td { padding: 4px 6px; }
+  }
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>微舱（MicroCapsule）</h1>
+  <p>微应用开发指南 v1.1.0</p>
+</div>
+<div class="container">
+
+<div class="toc">
+<h3>目录</h3>
+<ul>
+  <li><a href="#overview">一、概述</a></li>
+  <li><a href="#structure">二、微应用结构</a></li>
+  <li><a href="#config">三、config.json 规范</a></li>
+  <li><a href="#entry">四、main.py 入口规范</a></li>
+  <li><a href="#packaging">五、ZIP 打包要求</a></li>
+  <li><a href="#proxy">六、反向代理与 URL 处理</a></li>
+  <li><a href="#runtime">七、运行时环境</a></li>
+  <li><a href="#scan">八、静态代码扫描</a></li>
+  <li><a href="#best">九、最佳实践</a></li>
+  <li><a href="#example">十、示例：警情查询分析工具</a></li>
+  <li><a href="#debug">十一、调试与排错</a></li>
+  <li><a href="#appendix">十二、附录</a></li>
+</ul>
+</div>
+
+<!-- ============ 一、概述 ============ -->
+<h2 id="overview">一、概述</h2>
+
+<p>微舱平台的微应用是通过 ZIP 包上传、在进程级沙箱中独立运行的 Web 应用。平台通过反向代理将用户请求转发到微应用的内部端口。</p>
+
+<h3>核心概念</h3>
+<ul>
+  <li><strong>沙箱隔离</strong>：每个微应用运行在独立的 Python 虚拟环境和子进程中</li>
+  <li><strong>反向代理</strong>：平台通过 <code>/app/{app_id}/</code> 前缀代理微应用的 Web 页面</li>
+  <li><strong>自动端口分配</strong>：平台自动分配空闲端口（从 5000 起始）</li>
+  <li><strong>生命周期管理</strong>：平台负责启动、停止、重启和监控</li>
+</ul>
+
+<div class="diagram">
+用户访问: http://host:8080/app/{app_id}/
+                │
+                ▼
+     MicroCapsule 反向代理
+                │
+                ▼ 转发到
+     微应用内部端口 :5000+
+                │
+                ▼
+  Flask/FastAPI 等 Web 框架
+                │
+                ▼
+      业务逻辑 → 数据库
+</div>
+
+<!-- ============ 二、微应用结构 ============ -->
+<h2 id="structure">二、微应用结构</h2>
+
+<h3>2.1 ZIP 包目录结构</h3>
+<pre>
+my-app.zip
+├── main.py               # [必需] 入口文件，含 run() 函数
+├── config.json           # [必需] 应用元数据
+├── requirements.txt      # [可选] Python 依赖
+├── packages/             # [可选] 离线 .whl 依赖池
+├── templates/            # [可选] HTML 模板
+├── static/               # [可选] 静态资源
+└── ...                   # 其他业务模块
+</pre>
+
+<h3>2.2 必需文件</h3>
+<table>
+<tr><th>文件</th><th>必须</th><th>说明</th></tr>
+<tr><td><code>main.py</code></td><td>是</td><td>包含 <code>run()</code> 入口函数</td></tr>
+<tr><td><code>config.json</code></td><td>是</td><td>应用元数据</td></tr>
+</table>
+
+<!-- ============ 三、config.json 规范 ============ -->
+<h2 id="config">三、config.json 规范</h2>
+
+<h3>3.1 基本格式</h3>
+<pre>
+{
+  "app_id": "my-app",
+  "name": "我的应用",
+  "version": "1.0.0",
+  "description": "应用功能描述",
+  "max_memory_mb": 2048,
+  "author": "开发者名称"
+}
+</pre>
+
+<h3>3.2 字段说明</h3>
+<table>
+<tr><th>字段</th><th>类型</th><th>必需</th><th>默认值</th><th>说明</th></tr>
+<tr><td><code>app_id</code></td><td>string</td><td>是</td><td>—</td><td>唯一标识符</td></tr>
+<tr><td><code>name</code></td><td>string</td><td>是</td><td>—</td><td>显示名称</td></tr>
+<tr><td><code>version</code></td><td>string</td><td>否</td><td>1.0.0</td><td>语义化版本</td></tr>
+<tr><td><code>description</code></td><td>string</td><td>否</td><td>""</td><td>功能描述</td></tr>
+<tr><td><code>max_memory_mb</code></td><td>int</td><td>否</td><td>2048</td><td>内存限制（MB）</td></tr>
+<tr><td><code>author</code></td><td>string</td><td>否</td><td>""</td><td>开发者名称</td></tr>
+</table>
+
+<blockquote><strong>注意</strong>：<code>app_id</code> 一旦注册不可修改，更新版本请使用相同的 <code>app_id</code>。</blockquote>
+
+<!-- ============ 四、main.py 入口规范 ============ -->
+<h2 id="entry">四、main.py 入口规范</h2>
+
+<h3>4.1 基本结构</h3>
+<pre>
+import os
+
+def run():
+    """平台沙箱调用的入口函数"""
+    port = int(os.environ.get("APP_PORT", 5000))
+    host = os.environ.get("APP_HOST", "0.0.0.0")
+
+    from flask import Flask
+    app = Flask(__name__)
+    # ... 注册路由 ...
+    app.run(host=host, port=port)
+</pre>
+
+<h3>4.2 run() 函数规范</h3>
+<table>
+<tr><th>要求</th><th>说明</th></tr>
+<tr><td>函数名</td><td>必须为 <code>run</code></td></tr>
+<tr><td>参数</td><td>无参数（信息通过环境变量传递）</td></tr>
+<tr><td>行为</td><td>阻塞式运行</td></tr>
+<tr><td>导入策略</td><td>推荐延迟导入</td></tr>
+</table>
+
+<h3>4.3 Web 框架选择</h3>
+<table>
+<tr><th>框架</th><th>推荐用途</th><th>最小示例</th></tr>
+<tr><td>Flask</td><td>通用 Web 应用</td><td><code>Flask(__name__).run(port=port)</code></td></tr>
+<tr><td>FastAPI</td><td>高性能 API</td><td><code>uvicorn.run(app, port=port)</code></td></tr>
+<tr><td>Streamlit</td><td>数据应用</td><td><code>streamlit.run(app, port=port)</code></td></tr>
+</table>
+
+<!-- ============ 五、ZIP 打包要求 ============ -->
+<h2 id="packaging">五、ZIP 打包要求</h2>
+
+<h3>5.1 打包命令</h3>
+<pre>
+# Linux/macOS
+cd my-app/
+zip -r ../my-app.zip .
+
+# 验证 ZIP 结构
+unzip -l my-app.zip
+# my-app.zip/
+#   main.py
+#   config.json
+#   requirements.txt
+#   templates/...
+</pre>
+
+<h3>5.2 校验规则</h3>
+<p>平台上传时自动校验：</p>
+<ul>
+  <li>必须包含 <code>main.py</code>（含 <code>run()</code> 函数）</li>
+  <li>必须包含 <code>config.json</code>（合法 JSON）</li>
+  <li>路径安全校验（过滤 <code>..</code> 和绝对路径）</li>
+  <li>AST 静态扫描（检测高风险代码）</li>
+  <li>自动识别 <code>requirements.txt</code> 安装依赖</li>
+</ul>
+
+<h3>5.3 依赖管理</h3>
+<p>在 <code>requirements.txt</code> 中声明依赖，平台自动安装：</p>
+<pre>
+flask&gt;=2.3.0
+pandas&gt;=2.0.0
+openpyxl&gt;=3.1.0
+</pre>
+<p>离线环境需将 <code>.whl</code> 文件放入 <code>packages/</code> 目录。</p>
+
+<!-- ============ 六、反向代理与 URL 处理 ============ -->
+<h2 id="proxy">六、反向代理与 URL 处理</h2>
+
+<h3>6.1 代理机制</h3>
+<div class="diagram">
+https://host:8080/app/{app_id}/police/upload
+       │                    └── path 部分
+       ▼
+MicroCapsule 反向代理
+       │
+       ▼ 转发到
+http://127.0.0.1:{port}/police/upload
+</div>
+
+<h3>6.2 URL 重写规则</h3>
+<table>
+<tr><th>HTML 属性</th><th>改写前</th><th>改写后</th></tr>
+<tr><td><code>&lt;a href="/about"&gt;</code></td><td><code>/about</code></td><td><code>/app/{app_id}/about</code></td></tr>
+<tr><td><code>&lt;link href="/style.css"&gt;</code></td><td><code>/style.css</code></td><td><code>/app/{app_id}/style.css</code></td></tr>
+<tr><td><code>&lt;script src="/app.js"&gt;</code></td><td><code>/app.js</code></td><td><code>/app/{app_id}/app.js</code></td></tr>
+<tr><td><code>&lt;form action="/submit"&gt;</code></td><td><code>/submit</code></td><td><code>/app/{app_id}/submit</code></td></tr>
+<tr><td><code>&lt;base&gt;</code></td><td>注入</td><td><code>&lt;base href="/app/{app_id}/"&gt;</code></td></tr>
+</table>
+
+<h3>6.3 ⚠️ 关键：JavaScript 中的 URL</h3>
+<blockquote class="danger">
+  <strong>重要限制</strong>：代理只重写 HTML 标签属性中的 URL，<strong>不覆盖 &lt;script&gt; 标签内 JavaScript 字符串中的 URL</strong>。
+</blockquote>
+
+<table>
+<tr><th>JS 写法</th><th>通过代理时</th><th>结果</th></tr>
+<tr><td><code>fetch('/api/data')</code></td><td>请求发到平台根 <code>/api/data</code></td><td><span class="badge badge-wrong">错误</span></td></tr>
+<tr><td><code>fetch('api/data')</code></td><td>&lt;base&gt; 解析为 <code>/app/{id}/api/data</code></td><td><span class="badge badge-right">正确</span></td></tr>
+<tr><td><code>fetch('./api/data')</code></td><td>&lt;base&gt; 解析为 <code>/app/{id}/api/data</code></td><td><span class="badge badge-right">正确</span></td></tr>
+</table>
+
+<h3>6.4 最佳实践：URL 编写规则</h3>
+<table>
+<tr><th>场景</th><th>推荐写法</th><th>不推荐写法</th></tr>
+<tr><td>API 请求</td><td><code>fetch('api/endpoint')</code></td><td><code>fetch('/api/endpoint')</code></td></tr>
+<tr><td>资源引用</td><td><code>&lt;script src="static/app.js"&gt;</code></td><td><code>&lt;script src="/static/app.js"&gt;</code></td></tr>
+<tr><td>页面跳转</td><td><code>location.href = 'page'</code></td><td><code>location.href = '/page'</code></td></tr>
+<tr><td>表单提交</td><td><code>&lt;form action="submit"&gt;</code></td><td><code>&lt;form action="/submit"&gt;</code></td></tr>
+<tr><td>超链接</td><td><code>&lt;a href="page"&gt;</code></td><td><code>&lt;a href="/page"&gt;</code></td></tr>
+</table>
+
+<blockquote class="success"><strong>核心原则</strong>：避免在 URL 前加 <code>/</code>，统一使用相对路径（无前导斜杠）。</blockquote>
+
+<h3>6.5 动态 JavaScript URL 示例</h3>
+<pre>
+// ❌ 错误：绝对路径绕过代理
+fetch('/police/upload', { method: 'POST', body: formData })
+
+// ✅ 正确：相对路径，&lt;base&gt; 标签会正确解析
+fetch('police/upload', { method: 'POST', body: formData })
+
+// ✅ 正确：从 &lt;base&gt; 标签获取前缀
+var base = document.querySelector('base')?.getAttribute('href') || '';
+fetch(base + 'police/upload', ...)
+</pre>
+
+<!-- ============ 七、运行时环境 ============ -->
+<h2 id="runtime">七、运行时环境</h2>
+
+<h3>7.1 环境变量</h3>
+<table>
+<tr><th>变量名</th><th>说明</th><th>默认值</th></tr>
+<tr><td><code>APP_PORT</code></td><td>平台分配的端口</td><td>5000</td></tr>
+<tr><td><code>APP_HOST</code></td><td>监听地址</td><td>0.0.0.0</td></tr>
+</table>
+
+<h3>7.2 运行时配置文件</h3>
+<p>平台在启动前写入微应用目录：</p>
+<ul>
+  <li><strong><code>runtime_config.json</code></strong>：来自平台 UI 的运行时配置</li>
+  <li><strong><code>.env</code></strong>：环境变量文件</li>
+</ul>
+
+<pre>
+import json
+from pathlib import Path
+
+BASE_DIR = Path(__file__).parent.resolve()
+
+def run():
+    runtime_cfg = BASE_DIR / "runtime_config.json"
+    if runtime_cfg.exists():
+        config = json.loads(runtime_cfg.read_text())
+        api_key = config.get("api_key", "")
+</pre>
+
+<!-- ============ 八、静态代码扫描 ============ -->
+<h2 id="scan">八、静态代码扫描</h2>
+
+<table>
+<tr><th>等级</th><th>检测项</th><th>行为</th></tr>
+<tr><td><span class="badge badge-high">HIGH</span></td><td><code>os.system</code>、<code>os.popen</code>、<code>eval</code>、<code>exec</code>、<code>rm -rf /</code></td><td><strong>阻断上传</strong></td></tr>
+<tr><td><span class="badge badge-med">MEDIUM</span></td><td><code>subprocess.*</code>、<code>compile</code></td><td>告警</td></tr>
+<tr><td><span class="badge badge-low">LOW</span></td><td><code>shutil.rmtree</code>、<code>os.remove</code></td><td>告警</td></tr>
+<tr><td><span class="badge badge-info">INFO</span></td><td><code>import os</code>、<code>import subprocess</code></td><td>提示</td></tr>
+</table>
+
+<!-- ============ 九、最佳实践 ============ -->
+<h2 id="best">九、最佳实践</h2>
+
+<h3>9.1 项目结构</h3>
+<pre>
+my-app/
+├── main.py              # 入口（run() 函数）
+├── config.json          # 元数据
+├── requirements.txt     # 依赖
+├── blueprints/          # Flask 蓝图
+├── templates/           # HTML 模板
+├── static/              # 静态资源
+└── packages/            # 离线依赖包
+</pre>
+
+<h3>9.2 前端 JS 注意事项</h3>
+<pre>
+// ✅ 使用相对路径
+fetch('api/upload', { method: 'POST', body: formData })
+fetch('api/status/' + taskId)
+
+// ✅ 或从 &lt;base&gt; 标签获取前缀
+var base = document.querySelector('base')?.getAttribute('href') || '';
+fetch(base + 'api/upload', ...)
+
+// ❌ 不要使用绝对路径
+// fetch('/api/upload', ...)
+</pre>
+
+<h3>9.3 开发流程</h3>
+<pre>
+本地开发测试 → 打包 ZIP → 上传到平台 → 启动测试 → 迭代</pre>
+
+<!-- ============ 十、示例 ============ -->
+<h2 id="example">十、示例：警情查询分析工具</h2>
+
+<h3>10.1 包结构</h3>
+<pre>
+police-query-tool.zip
+├── main.py                 # 入口 (run())
+├── config.json             # 元数据
+├── app.py                  # Flask 应用工厂
+├── blueprints/
+│   ├── police.py           # 警情查询蓝图
+│   └── chat.py             # LLM 聊天蓝图
+├── templates/
+│   └── police/index.html
+├── static/
+│   └── js/script.js
+└── analyzer.py             # 业务逻辑
+</pre>
+
+<h3>10.2 config.json</h3>
+<pre>
+{
+  "app_id": "police-query-tool",
+  "name": "警情查询分析工具",
+  "version": "1.0.0",
+  "description": "Excel电话批量查询警情记录",
+  "max_memory_mb": 1024
+}
+</pre>
+
+<h3>10.3 main.py</h3>
+<pre>
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.resolve()))
+from os import environ
+from app import app
+
+def run():
+    port = int(environ.get("APP_PORT", 5000))
+    host = environ.get("APP_HOST", "0.0.0.0")
+    app.run(host=host, port=port, debug=False, threaded=True)
+</pre>
+
+<h3>10.4 常见问题</h3>
+<table>
+<tr><th>现象</th><th>原因</th><th>修复</th></tr>
+<tr><td>上传报 <code>Unexpected token '&lt;'</code></td><td>JS 使用绝对路径 URL</td><td>改为相对路径，去掉前导 <code>/</code></td></tr>
+<tr><td>样式/图片丢失</td><td>资源路径为绝对路径</td><td>使用相对路径</td></tr>
+<tr><td>API 返回 404</td><td>路径未通过代理</td><td>检查是否为相对路径</td></tr>
+</table>
+
+<!-- ============ 十一、调试与排错 ============ -->
+<h2 id="debug">十一、调试与排错</h2>
+
+<h3>11.1 查看日志</h3>
+<pre>
+# 通过 API 查看
+curl http://localhost:8080/api/apps/{app_id}/logs -H "Authorization: Bearer &lt;token&gt;"
+
+# 直接查看日志文件
+tail -f logs/{app_id}.*.log</pre>
+
+<h3>11.2 检查状态</h3>
+<pre>
+curl http://localhost:8080/api/apps/{app_id}/status -H "Authorization: Bearer &lt;token&gt;"
+# 返回: {"app_id": "my-app", "status": "running", "pid": 12345}</pre>
+
+<h3>11.3 验证代理 URL 解析</h3>
+<pre>
+// 浏览器控制台
+document.querySelector('base')?.getAttribute('href');
+new URL('api/upload', document.baseURI).href;</pre>
+
+<h3>11.4 常见上传错误</h3>
+<table>
+<tr><th>错误</th><th>原因</th><th>解决</th></tr>
+<tr><td>"缺少必需的 main.py"</td><td>ZIP 中无 main.py</td><td>确保在根目录</td></tr>
+<tr><td>"缺少必需的 config.json"</td><td>ZIP 中无 config.json</td><td>确保在根目录</td></tr>
+<tr><td>"静态扫描发现高危风险"</td><td>包含高危调用</td><td>修改代码</td></tr>
+<tr><td>"仅支持 .zip 格式"</td><td>文件不是 ZIP</td><td>使用 ZIP 格式</td></tr>
+</table>
+
+<!-- ============ 十二、附录 ============ -->
+<h2 id="appendix">十二、附录</h2>
+
+<h3>12.1 最小微应用模板</h3>
+<pre>
+# main.py
+import os
+from flask import Flask, jsonify
+
+app = Flask(__name__)
+
+@app.route('/')
+def index():
+    return jsonify({"message": "Hello from MicroCapsule!"})
+
+def run():
+    port = int(os.environ.get("APP_PORT", 5000))
+    app.run(host="0.0.0.0", port=port)
+
+# config.json
+{"app_id": "hello-world", "name": "Hello World", "version": "1.0.0"}</pre>
+
+<h3>12.2 推荐的 requirements.txt</h3>
+<pre>
+flask&gt;=2.3.0,<3.0
+pandas&gt;=2.0.0
+openpyxl&gt;=3.1.0
+requests&gt;=2.31.0
+sqlalchemy&gt;=2.0.0</pre>
+
+<h3>12.3 环境变量速查</h3>
+<table>
+<tr><th>变量</th><th>代码</th><th>示例值</th></tr>
+<tr><td><code>APP_PORT</code></td><td><code>os.environ.get("APP_PORT", 5000)</code></td><td>5001</td></tr>
+<tr><td><code>APP_HOST</code></td><td><code>os.environ.get("APP_HOST", "0.0.0.0")</code></td><td>0.0.0.0</td></tr>
+</table>
+
+<div class="footer">
+  微舱（MicroCapsule）— 面向企业内网隔离环境的微应用自动化托管与调度平台<br>
+  文档生成日期：2026-07-29 | 版本 1.1.0
+</div>
+
+</div>
+</body>
+</html>

@@ -107,7 +107,8 @@ def init_db():
     # Ensure all models are imported so Base.metadata is populated
     import app.models.user  # noqa: F401
     import app.models.app   # noqa: F401
-    import app.models.task  # noqa: F401
+    import app.models.task   # noqa: F401
+    import app.models.upgrade # noqa: F401
     """首次初始化时创建所有表"""
     Base.metadata.create_all(bind=engine)
 

@@ -34,6 +34,40 @@ class TaskUpdateRequest(BaseModel):
 
 # ---- 辅助函数 ----
 
+def _validate_cron_field(field, low: int, high: int, name: str) -> str:
+    """校验 cron 字段（*、逗号列表、连字符区间），返回规范化字段"""
+    if not isinstance(field, str):
+        raise HTTPException(status_code=400, detail=f"{name} 必须是字符串")
+    field = field.strip()
+    if field == "*":
+        return field
+    for part in field.split(","):
+        part = part.strip()
+        if part == "":
+            raise HTTPException(status_code=400, detail=f"{name} 格式错误")
+        if "-" in part:
+            a, _, b = part.partition("-")
+            if not (a.isdigit() and b.isdigit()):
+                raise HTTPException(status_code=400, detail=f"{name} 格式错误")
+            lo, hi = int(a), int(b)
+            if lo > hi or lo < low or hi > high:
+                raise HTTPException(
+                    status_code=400, detail=f"{name} 取值超出范围（{low}-{high}）"
+                )
+        elif not part.isdigit() or not (low <= int(part) <= high):
+            raise HTTPException(
+                status_code=400, detail=f"{name} 取值超出范围（{low}-{high}）"
+            )
+    return field
+
+
+def _validate_task_cron(req):
+    """校验定时任务 cron 字段"""
+    req.cron_minute = _validate_cron_field(req.cron_minute, 0, 59, "分钟")
+    req.cron_hour = _validate_cron_field(req.cron_hour, 0, 23, "小时")
+    req.cron_day_of_week = _validate_cron_field(req.cron_day_of_week, 0, 6, "星期")
+
+
 def _check_app_permission(user: User, app_id: str, db: Session):
     """校验用户是否有权限操作该应用的定时任务"""
     if user.role == "admin":
@@ -84,6 +118,7 @@ def create_task(
     _auth: User = Depends(require_password_changed),
 ):
     """创建定时任务"""
+    _validate_task_cron(req)
     _check_app_permission(user, req.app_id, db)
 
     # 检查是否已存在该应用的定时任务
@@ -121,11 +156,11 @@ def update_task(
     _check_task_owner(user, task)
 
     if req.cron_minute is not None:
-        task.cron_minute = req.cron_minute
+        task.cron_minute = _validate_cron_field(req.cron_minute, 0, 59, "分钟")
     if req.cron_hour is not None:
-        task.cron_hour = req.cron_hour
+        task.cron_hour = _validate_cron_field(req.cron_hour, 0, 23, "小时")
     if req.cron_day_of_week is not None:
-        task.cron_day_of_week = req.cron_day_of_week
+        task.cron_day_of_week = _validate_cron_field(req.cron_day_of_week, 0, 6, "星期")
     if req.description is not None:
         task.description = req.description
     if req.enabled is not None:

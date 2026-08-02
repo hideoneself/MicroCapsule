@@ -11,11 +11,6 @@ apps_dir = ./apps
 uploads_dir = ./uploads
 logs_dir = ./logs
 data_dir = ./data
-; 平台升级包暂存与备份目录（可选，缺省为 ./data/upgrades）
-upgrade_dir = ./data/upgrades
-
-; 日志保留天数（可选，缺省 30）：平台日志按日切分，仅保留最近 N 天，超期自动删除
-log_retention_days = 30
 
 ; 微应用资源限制（默认）
 default_max_memory_mb = 2048
@@ -24,9 +19,23 @@ default_max_cpu_time_s = 300
 [security]
 ; 静态扫描启用（上传微应用时进行 AST 静态安全扫描）
 static_scan_enabled = true
+; 微应用沙箱运行用户（留空 = 与平台同用户；install.sh 隔离模式会自动写入 microapps）
+sandbox_user =
+; 是否启用 seccomp 危险系统调用拦截（x86_64 下生效，拦截 mount/reboot/ptrace 等）
+seccomp_enabled = true
+; 容器沙箱运行方式：
+;   bwrap = 使用 rootless bubblewrap 将微应用装入独立文件系统/用户/PID 命名空间（推荐，需安装 bubblewrap）
+;   留空  = 使用进程级沙箱（setpriv + cgroup）
+container_runtime =
 
 [server]
 host = 0.0.0.0
 port = 8080
 ; secret_key 留空时，首次启动会自动生成随机密钥并写回本文件
 secret_key =
+
+[logging]
+; 单个日志文件大小上限（字节），超出后轮转为 {name}.YYYY-MM-DD.N.log；0 表示不限制
+max_bytes = 52428800
+; 日志保留天数（按文件修改时间清理）
+backup_days = 30

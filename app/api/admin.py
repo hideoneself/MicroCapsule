@@ -3,7 +3,7 @@
 
 用户管理、角色变更、系统配置查看等管理功能。
 """
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -11,7 +11,19 @@ from app.database import get_db
 from app.config import settings
 import os, glob
 from app.models.user import User
-from app.services.auth import get_current_user, require_permission, require_password_changed
+from app.services.auth import (
+    get_current_user,
+    require_permission,
+    require_password_changed,
+    validate_password,
+    validate_username,
+)
+from app.models.upgrade import PlatformUpgrade
+from app.api.common import clamp_page, is_within, filter_tar_members, filter_zip_names
+import zipfile, tarfile, shutil, datetime
+import logging
+
+logger = logging.getLogger("microcapsule.admin")
 
 router = APIRouter(prefix="/api/admin", tags=["系统管理"])
 
@@ -48,6 +60,7 @@ def list_users(
     _auth: User = Depends(require_password_changed),
 ):
     """列出所有用户（仅管理员）"""
+    page, page_size = clamp_page(page, page_size)
     query = db.query(User)
     total = query.count()
     items = (
@@ -70,17 +83,22 @@ def create_user(
     if req.role not in ("user", "developer", "admin"):
         raise HTTPException(status_code=400, detail="无效的角色，仅支持 user/developer/admin")
 
-    if len(req.password) < 6:
-        raise HTTPException(status_code=400, detail="密码长度至少 6 位")
+    username_err = validate_username(req.username)
+    if username_err:
+        raise HTTPException(status_code=400, detail=username_err)
+    password_err = validate_password(req.password)
+    if password_err:
+        raise HTTPException(status_code=400, detail=password_err)
 
     existing = db.query(User).filter(User.username == req.username).first()
     if existing:
         raise HTTPException(status_code=400, detail="用户名已存在")
 
+    display_name = (req.display_name or req.username)[:64]
     new_user = User(
         username=req.username,
         role=req.role,
-        display_name=req.display_name or req.username,
+        display_name=display_name,
     )
     new_user.set_password(req.password)
     db.add(new_user)
@@ -122,9 +140,14 @@ def update_user(
             raise HTTPException(status_code=400, detail="无效的角色")
         target.role = req.role
     if req.display_name is not None:
-        target.display_name = req.display_name
+        target.display_name = req.display_name[:64]
     if req.password is not None:
+        password_err = validate_password(req.password)
+        if password_err:
+            raise HTTPException(status_code=400, detail=password_err)
         target.set_password(req.password)
+        target.password_changed = False
+        target.password_version = (target.password_version or 1) + 1
 
     db.commit()
     db.refresh(target)
@@ -146,6 +169,20 @@ def delete_user(
     if not target:
         raise HTTPException(status_code=404, detail="用户不存在")
 
+    # 防止删除后应用/定时任务归属悬空
+    from app.models.app import MicroApp
+    from app.models.task import ScheduledTask
+    owned_apps = db.query(MicroApp).filter(MicroApp.owner_id == user_id).count()
+    owned_tasks = db.query(ScheduledTask).filter(ScheduledTask.owner_id == user_id).count()
+    if owned_apps or owned_tasks:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"该用户仍拥有 {owned_apps} 个应用和 {owned_tasks} 个定时任务，"
+                "请先删除或转移后再删除用户"
+            ),
+        )
+
     db.delete(target)
     db.commit()
     return {"message": "用户已删除"}
@@ -161,11 +198,14 @@ def get_platform_logs(
     _auth: User = Depends(require_password_changed),
 ):
     """获取平台运行日志（仅管理员）"""
+    lines = max(1, min(lines, 5000))
     log_files = []
-    # Main platform log
-    platform_log = os.path.join(settings.logs_dir, "platform.log")
-    if os.path.exists(platform_log):
-        log_files.append(("platform.log", platform_log))
+    # 当日平台日志 (格式: platform.YYYY-MM-DD.log)
+    from app.log_utils import today_str
+    platform_log_key = f"platform.{today_str()}.log"
+    platform_log_path = os.path.join(settings.logs_dir, platform_log_key)
+    if os.path.exists(platform_log_path):
+        log_files.append((platform_log_key, platform_log_path))
 
     result = {}
     for name, path in log_files:
@@ -189,7 +229,7 @@ def get_platform_logs(
     per_app_logs = []
     for log_file in sorted(glob.glob(os.path.join(settings.logs_dir, "*.log"))):
         basename = os.path.basename(log_file)
-        if basename == "platform.log":
+        if basename.startswith("platform.") or basename == "platform.log":
             continue
         try:
             with open(log_file, "r", encoding="utf-8", errors="replace") as f:
@@ -203,7 +243,7 @@ def get_platform_logs(
             pass
 
     return {
-        "platform_log": result.get("platform.log", {}),
+        "platform_log": result.get(platform_log_key, {}),
         "app_logs": per_app_logs,
     }
 
@@ -231,12 +271,11 @@ def reset_user_password(
 
     target.set_password(new_password)
     target.password_changed = False  # 强制下次登录修改密码
+    target.password_version = (target.password_version or 1) + 1  # 旧 token 失效
     db.commit()
 
-    # 调试日志
-    import logging
-    logger = logging.getLogger("microcapsule")
-    logger.info("=== 密码重置成功: user=%s new_password=%s ===", target.username, new_password)
+    # 注意：绝不将明文密码写入日志
+    logger.info("密码重置成功: user=%s (user_id=%s)", target.username, target.id)
 
     return {
         "message": "密码已重置",
@@ -252,7 +291,7 @@ def get_system_stats(
     user: User = Depends(require_permission("system_admin")),
     _auth: User = Depends(require_password_changed),
 ):
-    """获取系统统计概览"""
+    """获取系统统计概览（含磁盘、运行时间）"""
     from app.models.app import MicroApp, AppLog
 
     total_users = db.query(User).count()
@@ -260,9 +299,445 @@ def get_system_stats(
     running_apps = db.query(MicroApp).filter(MicroApp.status == "running").count()
     total_logs = db.query(AppLog).count()
 
+    # 磁盘使用率
+    disk_usage = {}
+    try:
+        st = os.statvfs(settings.data_dir)
+        total = st.f_frsize * st.f_blocks
+        free = st.f_frsize * st.f_bfree
+        used = total - free
+        disk_usage = {
+            "total_gb": round(total / (1024**3), 1),
+            "used_gb": round(used / (1024**3), 1),
+            "free_gb": round(free / (1024**3), 1),
+            "usage_pct": round(used / total * 100, 1) if total else 0,
+        }
+    except Exception:
+        disk_usage = {"error": "无法读取"}
+
+    # 平台运行时间
+    uptime_str = ""
+    try:
+        with open("/proc/uptime", "r") as f:
+            uptime_sec = float(f.read().split()[0])
+            days = int(uptime_sec // 86400)
+            hours = int((uptime_sec % 86400) // 3600)
+            mins = int((uptime_sec % 3600) // 60)
+            uptime_str = f"{days}天 {hours}小时 {mins}分钟"
+    except Exception:
+        uptime_str = "N/A"
+
+    # 最近审计日志（最近5条）
+    recent_audit = []
+    try:
+        from app.log_utils import today_str
+        audit_path = os.path.join(settings.logs_dir, f"audit.{today_str()}.log")
+        if os.path.exists(audit_path):
+            with open(audit_path, "r", encoding="utf-8", errors="replace") as f:
+                lines = f.readlines()
+                recent_audit = [l.strip() for l in lines[-5:]]
+    except Exception:
+        pass
+
+    # 启动时间点
+    started_at = ""
+    try:
+        with open("/proc/uptime", "r") as f:
+            sec = float(f.read().split()[0])
+            started_at_dt = datetime.datetime.now() - datetime.timedelta(seconds=sec)
+            started_at = started_at_dt.strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        pass
+
     return {
         "total_users": total_users,
         "total_apps": total_apps,
         "running_apps": running_apps,
         "total_logs": total_logs,
+        "disk_usage": disk_usage,
+        "uptime": uptime_str,
+        "started_at": started_at,
+        "recent_audit": recent_audit,
     }
+
+
+@router.get("/audit-logs")
+def get_audit_logs(
+    lines: int = 200,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    """获取审计日志（仅管理员）"""
+    lines = max(1, min(lines, 5000))
+    from app.log_utils import today_str
+    audit_key = f"audit.{today_str()}.log"
+    audit_path = os.path.join(settings.logs_dir, audit_key)
+
+    result = {"content": "", "total_lines": 0}
+    if os.path.exists(audit_path):
+        try:
+            with open(audit_path, "r", encoding="utf-8", errors="replace") as f:
+                all_lines = f.readlines()
+                result = {
+                    "content": "".join(all_lines[-lines:]),
+                    "total_lines": len(all_lines),
+                }
+        except IOError:
+            pass
+
+    # 列出所有历史审计日志文件
+    import glob
+    history = []
+    for fp in sorted(glob.glob(os.path.join(settings.logs_dir, "audit.*.log")), reverse=True):
+        basename = os.path.basename(fp)
+        try:
+            size_kb = round(os.path.getsize(fp) / 1024, 1)
+        except OSError:
+            size_kb = 0
+        history.append({"file": basename, "size_kb": size_kb})
+    result["history"] = history
+
+    return result
+
+# ---- 平台升级包管理 ----
+
+UPGRADE_DIR = os.path.join(settings.data_dir, "upgrades")
+# 项目根目录（用于自动解压覆盖）
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+# 升级包大小上限
+MAX_UPGRADE_UPLOAD_SIZE = 200 * 1024 * 1024  # 200MB
+
+
+def _create_project_snapshot(version: str) -> dict:
+    """创建项目目录的完整 tar.gz 快照（排除 data/、缓存等目录）"""
+    import tarfile
+    timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+    filename = f"snapshot_{version}_{timestamp}.tar.gz"
+    filepath = os.path.join(UPGRADE_DIR, filename)
+    os.makedirs(UPGRADE_DIR, exist_ok=True)
+
+    exclusions = {
+        'data', '__pycache__', 'venv', '.venv', '.git', '.agents',
+        '.codex', 'wheels', 'node_modules', 'centos-rpms', 'python-src',
+        # config.ini 含机器本地的 secret_key，快照/回滚均不涉及
+        'config.ini',
+    }
+
+    with tarfile.open(filepath, 'w:gz') as tar:
+        for item in sorted(os.listdir(PROJECT_ROOT)):
+            if item in exclusions:
+                continue
+            if item.startswith('.') or item.endswith(('.pyc', '.pyo')):
+                continue
+            full_path = os.path.join(PROJECT_ROOT, item)
+            tar.add(full_path, arcname=item)
+
+    size_kb = round(os.path.getsize(filepath) / 1024, 1)
+    logger.info(f"项目快照已创建: {filename} ({size_kb} KB)")
+    return {"file": filename, "size_kb": size_kb}
+
+
+@router.get("/upgrade/rollback/versions")
+def list_rollback_versions(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    """列出所有可回滚的快照版本"""
+    import glob
+    snapshots = []
+    # 按文件修改时间倒序（最新创建的排最前）
+    snapshot_files = glob.glob(os.path.join(UPGRADE_DIR, "snapshot_*.tar.gz"))
+    snapshot_files.sort(key=os.path.getmtime, reverse=True)
+    for fp in snapshot_files:
+        basename = os.path.basename(fp)
+        parts = basename.replace('.tar.gz', '').split('_')
+        if len(parts) >= 4:
+            # snapshot_{version}_{YYYYMMDD}_{HHMMSS}
+            version = '_'.join(parts[1:-2])
+            full_ts = parts[-2] + parts[-1]
+        elif len(parts) >= 3:
+            version = '_'.join(parts[1:-1])
+            full_ts = parts[-1]
+        else:
+            version = "unknown"
+            full_ts = ""
+        try:
+            sz = round(os.path.getsize(fp) / 1024, 1)
+        except OSError:
+            sz = 0
+        snapshots.append({
+            "file": basename,
+            "version": version,
+            "full_timestamp": full_ts,
+            "size_kb": sz,
+        })
+
+    # 清理超过 9 个的旧快照
+    if len(snapshots) > 9:
+        for old_fp in [s["file"] for s in snapshots[9:]]:
+            old_path = os.path.join(UPGRADE_DIR, old_fp)
+            try:
+                os.remove(old_path)
+                logger.info(f"清理旧快照: {old_fp}")
+            except OSError:
+                pass
+
+    return {"snapshots": snapshots[:9]}
+
+
+@router.post("/upgrade/rollback")
+def execute_rollback(
+    req: dict,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    """从指定快照文件恢复项目文件（回滚）"""
+    import tarfile
+    snapshot_file = req.get("file", "")
+    if not snapshot_file:
+        raise HTTPException(status_code=400, detail="未指定快照文件")
+    if os.path.basename(snapshot_file) != snapshot_file:
+        raise HTTPException(status_code=400, detail="快照文件名不合法")
+
+    snapshot_path = os.path.join(UPGRADE_DIR, snapshot_file)
+    if not os.path.exists(snapshot_path):
+        raise HTTPException(status_code=404, detail="快照文件不存在")
+
+    # 回滚前反向备份即将被覆盖的文件
+    ts = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+    reverse_dir = os.path.join(UPGRADE_DIR, f"pre_rollback_{ts}")
+    os.makedirs(reverse_dir, exist_ok=True)
+
+    try:
+        restored_count = 0
+        with tarfile.open(snapshot_path, 'r:gz') as tar:
+            safe_members = list(filter_tar_members(tar.getmembers()))
+            for member in safe_members:
+                target = os.path.normpath(os.path.join(PROJECT_ROOT, member.name))
+                if not is_within(PROJECT_ROOT, target):
+                    continue
+                if os.path.isfile(target):
+                    bk = os.path.join(reverse_dir, member.name)
+                    os.makedirs(os.path.dirname(bk), exist_ok=True)
+                    shutil.copy2(target, bk)
+                restored_count += 1
+            tar.extractall(PROJECT_ROOT, members=safe_members)
+
+        msg = f"已从 {snapshot_file} 恢复，共 {restored_count} 个文件"
+        logger.info(f"回滚成功: {msg}，回滚前备份: {os.path.basename(reverse_dir)}")
+        return {
+            "message": msg,
+            "snapshot": snapshot_file,
+            "restored_count": restored_count,
+            "reverse_backup": os.path.basename(reverse_dir),
+        }
+    except Exception as e:
+        logger.error(f"回滚失败: {e}")
+        raise HTTPException(status_code=500, detail=f"回滚失败: {str(e)}")
+@router.post("/restart")
+def restart_service(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    """重启微舱服务（尝试 systemd / supervisor / SIGTERM）"""
+    import threading, time, subprocess, signal, os
+
+    def _do_restart():
+        time.sleep(1)
+        # 尝试 systemd
+        try:
+            subprocess.run(["systemctl", "restart", "microcapsule"], check=True, timeout=10)
+            return
+        except Exception:
+            pass
+        # 尝试 supervisor
+        try:
+            subprocess.run(["supervisorctl", "restart", "microcapsule"], check=True, timeout=10)
+            return
+        except Exception:
+            pass
+        # 最后手段：SIGTERM 父进程（期望被进程管理器自动拉起）
+        try:
+            os.kill(os.getppid(), signal.SIGTERM)
+        except Exception:
+            pass
+
+    threading.Thread(target=_do_restart, daemon=True).start()
+    return {"message": "服务正在重启，请稍候（约 5-10 秒）"}
+
+
+
+def _cleanup_upgrade_packages(keep_count: int = 16):
+    """清理旧的升级包文件，只保留最新的 keep_count 个"""
+    import glob
+    files = []
+    for fp in glob.glob(os.path.join(UPGRADE_DIR, "*")):
+        basename = os.path.basename(fp)
+        if not os.path.isfile(fp):
+            continue
+        if basename.startswith("snapshot_") or basename.startswith("backup_") or basename.startswith("pre_rollback_"):
+            continue
+        files.append((os.path.getmtime(fp), fp))
+    files.sort(key=lambda x: x[0], reverse=True)
+    for _, fp in files[keep_count:]:
+        try:
+            os.remove(fp)
+            logger.info(f"清理旧升级包: {os.path.basename(fp)}")
+        except OSError:
+            pass
+
+
+@router.post("/upgrade/backup")
+def create_manual_backup(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    """手动创建项目快照备份（一键备份）"""
+    version_label = "manual"
+    try:
+        result = _create_project_snapshot(version_label)
+        # 清理旧的升级包和快照
+        _cleanup_upgrade_packages(keep_count=16)
+        return {"message": "备份成功", "snapshot": result}
+    except Exception as e:
+        logger.error(f"手动备份失败: {e}")
+        raise HTTPException(status_code=500, detail=f"备份失败: {str(e)}")
+
+
+@router.post("/upgrade/upload")
+async def upload_upgrade(
+    file: UploadFile = File(...),
+    version: str = Form(...),
+    description: str = Form(""),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    """上传平台升级包（仅管理员）"""
+    import re
+    original_filename = os.path.basename((file.filename or "").replace("\\", "/"))
+    if not original_filename.endswith((".tar.gz", ".zip", ".tgz", ".tar")):
+        raise HTTPException(status_code=400, detail="仅支持 .tar.gz / .zip / .tgz / .tar 格式")
+    if not re.match(r"^[A-Za-z0-9._-]{1,32}$", version or ""):
+        raise HTTPException(status_code=400, detail="版本号不合法（仅支持字母/数字/./_/-，1-32 位）")
+
+    os.makedirs(UPGRADE_DIR, exist_ok=True)
+
+    safe_name = f"{version}_{original_filename}"
+    file_path = os.path.join(UPGRADE_DIR, safe_name)
+
+    content_bytes = await file.read(MAX_UPGRADE_UPLOAD_SIZE + 1)
+    if len(content_bytes) > MAX_UPGRADE_UPLOAD_SIZE:
+        raise HTTPException(status_code=413, detail="升级包大小不能超过 200MB")
+    # 文件头校验，防止伪装扩展名的文件
+    if original_filename.endswith(".zip") and not content_bytes.startswith(b"PK"):
+        raise HTTPException(status_code=400, detail="不是有效的 ZIP 文件（文件头校验失败）")
+    if original_filename.endswith((".tar.gz", ".tgz")) and not content_bytes.startswith(b"\x1f\x8b"):
+        raise HTTPException(status_code=400, detail="不是有效的 gzip 压缩文件（文件头校验失败）")
+    if original_filename.endswith(".tar") and not content_bytes[257:262] == b"ustar":
+        raise HTTPException(status_code=400, detail="不是有效的 tar 文件（文件头校验失败）")
+    with open(file_path, "wb") as f:
+        f.write(content_bytes)
+
+    upgrade = PlatformUpgrade(
+        version=version,
+        file_name=safe_name,
+        file_size=len(content_bytes),
+        description=description,
+        uploaded_by=user.id,
+        status="pending",
+    )
+    db.add(upgrade)
+    db.commit()
+    db.refresh(upgrade)
+
+    # 自动解压覆盖项目文件
+    try:
+        # 检查项目目录是否可写
+        test_file = os.path.join(PROJECT_ROOT, ".upgrade_write_test")
+        try:
+            with open(test_file, "w") as tf:
+                tf.write("")
+            os.remove(test_file)
+        except (IOError, OSError):
+            raise PermissionError(
+                f"项目目录 {PROJECT_ROOT} 不可写。请先在服务器上执行: sudo chown -R $(stat -c '%u:%g' {PROJECT_ROOT}) {PROJECT_ROOT} 2>/dev/null || sudo chmod -R u+w {PROJECT_ROOT}"
+            )
+
+        upgrade.status = "applying"
+        db.commit()
+
+        # 备份即将被覆盖的文件
+        backup_dir = os.path.join(UPGRADE_DIR, f"backup_{version}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}")
+
+        if original_filename.endswith(".zip"):
+            with zipfile.ZipFile(file_path, 'r') as zf:
+                safe_names = list(filter_zip_names(zf.namelist()))
+                for name in safe_names:
+                    target_path = os.path.normpath(os.path.join(PROJECT_ROOT, name))
+                    if os.path.isfile(target_path):
+                        bk = os.path.join(backup_dir, name)
+                        os.makedirs(os.path.dirname(bk), exist_ok=True)
+                        shutil.copy2(target_path, bk)
+                zf.extractall(PROJECT_ROOT, members=safe_names)
+        elif original_filename.endswith((".tar.gz", ".tgz", ".tar")):
+            mode = 'r:gz' if original_filename.endswith(('.tar.gz', '.tgz')) else 'r'
+            with tarfile.open(file_path, mode) as tf:
+                safe_members = list(filter_tar_members(tf.getmembers()))
+                for member in safe_members:
+                    target_path = os.path.normpath(os.path.join(PROJECT_ROOT, member.name))
+                    if os.path.isfile(target_path):
+                        bk = os.path.join(backup_dir, member.name)
+                        os.makedirs(os.path.dirname(bk), exist_ok=True)
+                        shutil.copy2(target_path, bk)
+                tf.extractall(PROJECT_ROOT, members=safe_members)
+
+        # 创建完整项目快照，用于版本回滚
+        try:
+            _create_project_snapshot(version)
+        except Exception as snap_e:
+            logger.warning(f"创建项目快照失败（不影响升级）: {snap_e}")
+
+        upgrade.status = "applied"
+        db.commit()
+        logger.info(f"平台升级 v{version} 已自动解压覆盖到 {PROJECT_ROOT}，备份: {backup_dir}")
+    except PermissionError as e:
+        upgrade.status = "failed"
+        db.commit()
+        logger.error(f"平台升级 v{version} 权限不足: {e}")
+        raise HTTPException(status_code=500, detail=f"权限不足，无法自动解压。请先修复目录权限:\n\n  sudo chown -R $(whoami) {PROJECT_ROOT}\n\n或手动解压:\n  cd {PROJECT_ROOT} && unzip -o {file_path}\n  supervisorctl restart microcapsule")
+    except Exception as e:
+        upgrade.status = "failed"
+        db.commit()
+        logger.error(f"平台升级 v{version} 自动解压失败: {e}")
+        raise HTTPException(status_code=500, detail=f"升级包解压失败: {e}")
+
+    # 清理旧的升级包和快照
+    _cleanup_upgrade_packages(keep_count=16)
+    return {"message": "升级包上传并自动解压成功", "upgrade": upgrade.to_dict()}
+
+
+@router.get("/upgrade/list")
+def list_upgrades(
+    page: int = 1,
+    page_size: int = 10,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    """列出所有平台升级包"""
+    page, page_size = clamp_page(page, page_size)
+    query = db.query(PlatformUpgrade)
+    total = query.count()
+    items = (
+        query.order_by(PlatformUpgrade.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+    return {"total": total, "items": [u.to_dict() for u in items]}

@@ -1,0 +1,158 @@
+"""
+日志工具模块
+
+提供 DailyRotatingFileHandler 和日志路径辅助函数。
+所有日志文件统一命名格式: {name}.YYYY-MM-DD.log
+"""
+import datetime
+import logging
+import os
+from typing import Optional
+
+
+def today_str() -> str:
+    return datetime.datetime.now().strftime("%Y-%m-%d")
+
+
+def get_platform_log_path(logs_dir: str) -> str:
+    """获取当前日期的平台日志路径"""
+    return os.path.join(logs_dir, f"platform.{today_str()}.log")
+
+
+def get_app_log_path(logs_dir: str, app_id: str) -> str:
+    """获取当前日期的微应用日志路径"""
+    return os.path.join(logs_dir, f"{app_id}.{today_str()}.log")
+
+
+def get_audit_log_path(logs_dir: str) -> str:
+    """获取当前日期的审计日志路径"""
+    return os.path.join(logs_dir, f"audit.{today_str()}.log")
+
+
+_audit_logger: Optional[logging.Logger] = None
+
+
+def get_audit_logger(
+    logs_dir: str,
+    max_bytes: int = 50 * 1024 * 1024,
+    backup_days: int = 30,
+) -> logging.Logger:
+    """
+    获取审计日志 Logger 单例。
+    审计日志写入独立的 audit.YYYY-MM-DD.log 文件，记录用户登录和应用操作。
+    """
+    global _audit_logger
+    if _audit_logger is not None:
+        return _audit_logger
+
+    _audit_logger = logging.getLogger("microcapsule.audit")
+    _audit_logger.setLevel(logging.INFO)
+    _audit_logger.propagate = False  # 不传播到根 Logger，避免重复写入 platform.log
+
+    handler = DailyRotatingFileHandler(
+        log_dir=logs_dir,
+        basename="audit",
+        backup_days=backup_days,
+        max_bytes=max_bytes,
+        encoding="utf-8",
+    )
+    handler.setFormatter(logging.Formatter(
+        "[%(asctime)s] AUDIT %(message)s"
+    ))
+    _audit_logger.addHandler(handler)
+
+    return _audit_logger
+
+
+class DailyRotatingFileHandler(logging.Handler):
+    """
+    每天自动切换日志文件，格式为 {basename}.YYYY-MM-DD.log。
+
+    与 TimedRotatingFileHandler 的区别：
+    - 日志文件名始终包含日期，不依赖午夜轮转
+    - 每次 emit 时检测日期变化，跨天自动切换文件
+    """
+
+    def __init__(
+        self,
+        log_dir: str,
+        basename: str,
+        backup_days: int = 30,
+        max_bytes: int = 0,
+        encoding: str = "utf-8",
+    ):
+        super().__init__()
+        self.log_dir = log_dir
+        self.basename = basename
+        self.backup_days = backup_days
+        self.max_bytes = max_bytes
+        self.encoding = encoding
+        self._current_date: str | None = None
+        self._current_stream = None
+        self._current_bytes = 0
+
+    def _get_date(self) -> str:
+        return today_str()
+
+    def _get_file_path(self) -> str:
+        return os.path.join(self.log_dir, f"{self.basename}.{self._get_date()}.log")
+
+    def _open(self):
+        if self._current_stream:
+            self._current_stream.close()
+        path = self._get_file_path()
+        os.makedirs(self.log_dir, exist_ok=True)
+        self._current_stream = open(path, "a", encoding=self.encoding)
+        try:
+            self._current_bytes = os.path.getsize(path)
+        except OSError:
+            self._current_bytes = 0
+        self._current_date = self._get_date()
+
+    def _rotate(self):
+        """按大小轮转：{basename}.{date}.log → {basename}.{date}.N.log"""
+        if self._current_stream:
+            self._current_stream.close()
+            self._current_stream = None
+        date_str = self._get_date()
+        base = os.path.join(self.log_dir, f"{self.basename}.{date_str}")
+        index = 1
+        while os.path.exists(f"{base}.{index}.log"):
+            index += 1
+        try:
+            os.replace(f"{base}.log", f"{base}.{index}.log")
+        except OSError:
+            pass
+        self._current_date = None  # 下次 emit 重新打开
+        self._current_bytes = 0
+
+    def emit(self, record: logging.LogRecord):
+        try:
+            if self._get_date() != self._current_date or self._current_stream is None:
+                self._open()
+            msg = self.format(record)
+            if (
+                self.max_bytes > 0
+                and self._current_stream is not None
+                and self._current_bytes + len(msg) + 1 > self.max_bytes
+            ):
+                self._rotate()
+                self._open()
+            self._current_stream.write(msg + "\n")
+            self._current_bytes += len(msg) + 1
+            self._current_stream.flush()
+        except Exception:
+            self.handleError(record)
+
+    def close(self):
+        if self._current_stream:
+            self._current_stream.close()
+            self._current_stream = None
+        super().close()
+
+    def do_rollover(self):
+        """强制轮转（关闭当前文件，下次 emit 时会按日期新建）"""
+        if self._current_stream:
+            self._current_stream.close()
+            self._current_stream = None
+        self._current_date = None

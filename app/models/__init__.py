@@ -1,4 +1,5 @@
-﻿"""数据模型"""
+"""数据模型"""
 from app.models.user import User
-from app.models.app import MicroApp, AppLog
+from app.models.app import MicroApp, AppLog, AppUploadRecord
 from app.models.task import ScheduledTask
+from app.models.upgrade import PlatformUpgrade

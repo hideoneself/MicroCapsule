@@ -39,6 +39,8 @@ class MicroApp(Base):
 
     # 资源限制（来自 config.json）
     max_memory_mb: Mapped[int] = mapped_column(Integer, default=2048)
+    # CPU 时间预算（秒，超出后由内核/平台终止）
+    max_cpu_time_s: Mapped[int] = mapped_column(Integer, default=300)
 
     # 当前进程 PID（-1 表示未运行）
     # 应用访问端口（由平台分配）
@@ -70,6 +72,7 @@ class MicroApp(Base):
             "owner_id": self.owner_id,
             "status": self.status,
             "max_memory_mb": self.max_memory_mb,
+            "max_cpu_time_s": self.max_cpu_time_s,
             "pid": self.pid,
             "port": self.port,
             "runtime_config": self.runtime_config or "{}",
@@ -106,5 +109,36 @@ class AppLog(Base):
             "app_id": self.app_id,
             "log_type": self.log_type,
             "message": self.message,
+            "created_at": to_cst(self.created_at).isoformat() if self.created_at else None,
+        }
+
+
+class AppUploadRecord(Base):
+    """微应用上传记录"""
+    __tablename__ = "app_upload_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    app_id: Mapped[str] = mapped_column(
+        String(128), nullable=False, index=True
+    )
+    version: Mapped[str] = mapped_column(String(32), default="1.0.0")
+    file_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    uploaded_by: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="success")
+    scan_findings: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=utcnow
+    )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "app_id": self.app_id,
+            "version": self.version,
+            "file_name": self.file_name,
+            "file_size": self.file_size,
+            "uploaded_by": self.uploaded_by,
+            "status": self.status,
             "created_at": to_cst(self.created_at).isoformat() if self.created_at else None,
         }

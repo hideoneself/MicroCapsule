@@ -40,6 +40,8 @@ deploy/centos7/offline/
 # 任何位置的 wheel / 源码分发包（包括误放在仓库根目录的）
 *.whl
 *.tgz
+*.rpm
+*.deb
 
 # ---- 构建产物 ----
 dist/
@@ -58,3 +60,7 @@ Thumbs.db
 
 # ---- 临时目录 ----
 _mc_cleanup_delete_me/
+
+# ---- 离线构建/运行产物（体积大且可再生成，建议走 GitHub Releases）----
+centos-rpms/
+runtime-debs/

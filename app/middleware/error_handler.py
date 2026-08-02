@@ -41,7 +41,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
     """扫描器拦截：直接拒绝探测路径，不记录 INFO 日志"""
 
     _scanner_pattern = re.compile(
-        r"(\.php$|\.asp$|\.aspx$|\.cgi$|\.jsp$|wp-admin|wp-login|\.env$|vendor/phpunit|adminer|phpmyadmin|actuator/health|geoserver|struts|invoker/|cgi-bin|_ignition|debug/default|jmx-console|web-console|management)",
+        r"(\.php$|\.asp$|\.aspx$|\.cgi$|\.jsp$|wp-admin|wp-login|\.env$|vendor/phpunit|adminer|phpmyadmin|actuator/health|geoserver|struts|invoker/|cgi-bin|_ignition|debug/default|jmx-console|web-console)",
         re.IGNORECASE,
     )
 

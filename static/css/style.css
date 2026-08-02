@@ -141,6 +141,27 @@ code {
     color: var(--blue-300);
     border-left-color: var(--blue-500);
 }
+
+/* ---- 侧边栏分组导航 ---- */
+.nav-group .nav-children {
+    overflow: hidden;
+    max-height: 0;
+    transition: max-height 0.25s ease;
+}
+.nav-group.expanded .nav-children {
+    max-height: 240px;
+}
+.nav-group .nav-child {
+    padding-left: 44px !important;
+    font-size: 13px;
+}
+.nav-group .nav-child .nav-icon {
+    width: 18px;
+    text-align: center;
+    margin-right: 6px;
+    font-size: 13px;
+}
+
 .nav-icon { font-size: 16px; width: 22px; text-align: center; }
 
 .nav-item.hidden { display: none; }
@@ -756,4 +777,63 @@ code {
     .stats-grid { grid-template-columns: 1fr; }
     .app-grid { grid-template-columns: 1fr; }
     .search-bar input { max-width: 100%; }
+}
+
+
+/* ---- 上传优化 ---- */
+.upload-cancel-btn {
+    margin-top: 8px;
+    padding: 4px 14px;
+    font-size: 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: all 0.2s;
+}
+.upload-cancel-btn:hover {
+    border-color: var(--red-500);
+    color: var(--red-400);
+    background: rgba(239,68,68,0.08);
+}
+.upload-cancel-btn.hidden { display: none; }
+
+.upload-filter-bar {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.upload-filter-bar input {
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: var(--navy-700);
+    color: var(--text-primary);
+    font-size: 13px;
+    outline: none;
+    max-width: 200px;
+}
+
+.upload-zone.drag-invalid {
+    border-color: var(--red-500) !important;
+    animation: shake 0.4s ease;
+}
+.upload-zone.drag-invalid .upload-icon-wrap {
+    background: rgba(239,68,68,0.12);
+}
+.upload-zone.drag-invalid .upload-icon {
+    color: var(--red-400);
+}
+.upload-zone.drag-invalid p {
+    color: var(--red-400);
+}
+
+@keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-6px); }
+    50% { transform: translateX(6px); }
+    75% { transform: translateX(-4px); }
 }

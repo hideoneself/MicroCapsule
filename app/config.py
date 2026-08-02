@@ -44,14 +44,6 @@ class Settings:
         self.uploads_dir: str = self._path("uploads_dir", base_dir, "uploads")
         self.logs_dir: str = self._path("logs_dir", base_dir, "logs")
         self.data_dir: str = self._path("data_dir", base_dir, "data")
-        # 升级包暂存/备份目录
-        self.upgrade_dir: str = self._path("upgrade_dir", base_dir, "data/upgrades")
-
-        # --- 日志 ---
-        # 日志保留天数：平台日志按日切分并仅保留最近 N 天，超期自动删除
-        self.log_retention_days: int = self._config.getint(
-            "platform", "log_retention_days", fallback=30
-        )
 
         # --- 资源限制 ---
         self.default_max_memory_mb: int = self._config.getint(
@@ -65,16 +57,36 @@ class Settings:
         self.static_scan_enabled: bool = self._config.getboolean(
             "security", "static_scan_enabled", fallback=True
         )
+        # 微应用沙箱运行用户（留空 = 与平台同用户运行；由 install.sh 隔离模式写入）
+        self.sandbox_user: str = self._config.get(
+            "security", "sandbox_user", fallback=""
+        ).strip()
+        # 是否启用 seccomp 危险系统调用拦截
+        self.seccomp_enabled: bool = self._config.getboolean(
+            "security", "seccomp_enabled", fallback=True
+        )
+        # 容器沙箱运行方式：bwrap=rootless bubblewrap 容器；留空=进程级沙箱
+        self.container_runtime: str = self._config.get(
+            "security", "container_runtime", fallback=""
+        ).strip().lower()
 
         # --- 服务 ---
         self.host: str = self._config.get("server", "host", fallback="0.0.0.0")
         self.port: int = self._config.getint("server", "port", fallback=8080)
 
+        # --- 日志 ---
+        self.log_max_bytes: int = self._config.getint(
+            "logging", "max_bytes", fallback=50 * 1024 * 1024
+        )
+        self.log_backup_days: int = self._config.getint(
+            "logging", "backup_days", fallback=30
+        )
+
         # --- Secret Key（首次启动自动生成并持久化） ---
         self.secret_key: str = self._ensure_secret_key()
 
         # 确保目录存在
-        for d in [self.apps_dir, self.uploads_dir, self.logs_dir, self.data_dir, self.upgrade_dir]:
+        for d in [self.apps_dir, self.uploads_dir, self.logs_dir, self.data_dir]:
             Path(d).mkdir(parents=True, exist_ok=True)
 
     def _ensure_secret_key(self) -> str:

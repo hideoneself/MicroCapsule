@@ -1,4 +1,31 @@
 /**
+
+    // 取消上传按钮
+    if (DOM.uploadCancelBtn) {
+        DOM.uploadCancelBtn.addEventListener("click", function() {
+            if (window._currentUploadXhr) {
+                window._currentUploadXhr.abort();
+                DOM.uploadCancelBtn.classList.add("hidden");
+                DOM.uploadStatus.textContent = "\u4e0a\u4f20\u5df2\u53d6\u6d88";
+                DOM.uploadProgressBar.style.width = "0%";
+                if (DOM.uploadPercent) DOM.uploadPercent.textContent = "0%";
+                uploadFile = null;
+            }
+        });
+    }
+
+    // 上传记录筛选
+    // 上传记录搜索（300ms 防抖）
+    var _uploadSearchTimer = null;
+    if (DOM.uploadFilterInput) {
+        DOM.uploadFilterInput.addEventListener("input", function() {
+            clearTimeout(_uploadSearchTimer);
+            var val = this.value.trim();
+            _uploadSearchTimer = setTimeout(function() {
+                loadUploadHistory(val);
+            }, 300);
+        });
+    }
  * 微舱 (MicroCapsule) — 前端应用主脚本
  *
  * 单页应用架构，无外部依赖。
@@ -31,9 +58,9 @@
         sidebar: $("#sidebar"),
         navItems: $$(".nav-item"),
         navUpload: $("#nav-upload"),
-        navAdmin: $("#nav-admin"),
+
         navAdminLogs: $("#nav-admin-logs"),
-        navUpgrade: $("#nav-upgrade"),
+        navAdminUpgrade: $("#nav-admin-upgrade"),
 
         // 用户
         userName: $("#user-name"),
@@ -49,7 +76,7 @@
         pageUpload: $("#page-upload"),
         pageAdmin: $("#page-admin-users"),
         pageAdminLogs: $("#page-admin-logs"),
-
+        pageAdminUpgrade: $("#page-admin-upgrade"),
         // 仪表盘
         statApps: $("#stat-apps"),
         statRunning: $("#stat-running"),
@@ -64,7 +91,18 @@
         marketPagination: $("#market-pagination"),
         filterTabs: $$(".filter-tab"),
         uploadPercent: $("#upload-percent"),
+        uploadCancelBtn: $("#upload-cancel-btn"),
+        uploadFilterInput: $("#upload-filter-input"),
         uploadHistoryList: $("#upload-history-list"),
+        upgradeHistoryTable: $("#upgrade-history-table tbody"),
+        upgradeUploadZone: $("#upgrade-upload-zone"),
+        upgradeFileInput: $("#upgrade-file-input"),
+        upgradeVersion: $("#upgrade-version"),
+        upgradeDesc: $("#upgrade-description"),
+        upgradeFileInfo: $("#upgrade-file-info"),
+        upgradeUploadStatus: $("#upgrade-upload-status"),
+        btnSelectUpgrade: $("#btn-select-upgrade"),
+        btnUploadUpgrade: $("#btn-upload-upgrade"),
         adminUserSearch: $("#admin-user-search"),
         // 定时任务
         navTasks: $("#nav-tasks"),
@@ -162,6 +200,7 @@
     async function apiUpload(path, file, onProgress) {
         return new Promise((resolve, reject) => {
             const xhr = new XMLHttpRequest();
+            window._currentUploadXhr = xhr;
             xhr.open("POST", `${API_BASE}${path}`);
 
             if (state.token) xhr.setRequestHeader("Authorization", `Bearer ${state.token}`);
@@ -194,10 +233,13 @@
                         resolve(body);
                     }
                 } catch {
-                    reject(new Error("解析响应失败"));
+                    const _respPreview = xhr.responseText ? xhr.responseText.substring(0, 200) : "(empty)";
+                    const _statusInfo = "HTTP " + xhr.status;
+                    reject(new Error("服务器返回了非 JSON 响应 (" + _statusInfo + "): " + _respPreview));
                 }
             };
             xhr.onerror = () => reject(new Error("网络错误"));
+            xhr.onabort = () => reject(new Error("上传已取消"));
 
             const fd = new FormData();
             fd.append("file", file);
@@ -317,10 +359,8 @@
         // 定时任务: developer / admin
         DOM.navTasks.classList.toggle("hidden", !["developer", "admin"].includes(role));
         // 系统管理: admin only
-        DOM.navAdmin.classList.toggle("hidden", role !== "admin");
-        DOM.navAdminLogs.classList.toggle("hidden", role !== "admin");
-        // 平台升级: admin only
-        if (DOM.navUpgrade) DOM.navUpgrade.classList.toggle("hidden", role !== "admin");
+        var navGroupEl = document.getElementById("nav-admin-group");
+        if (navGroupEl) navGroupEl.classList.toggle("hidden", role !== "admin");
     }
 
     // ============================================================
@@ -341,6 +381,14 @@
         if (targetPage) targetPage.classList.add("active");
         if (targetNav) targetNav.classList.add("active");
 
+        // Expand nav group for sub-pages
+        const navGroup = document.getElementById("nav-admin-group");
+        if (navGroup && (page.startsWith("admin-"))) {
+            navGroup.classList.add("expanded");
+        }
+
+
+
         state.currentPage = page;
 
         switch (page) {
@@ -359,6 +407,10 @@
                 }
                 break;
             case "upload":
+                loadUploadHistory();
+                break;
+            case "admin-dashboard":
+                loadAdminDashboard();
                 break;
             case "admin-users":
                 loadAdminUsers();
@@ -366,11 +418,12 @@
             case "tasks":
                 loadTasks();
                 break;
+            case "admin-upgrade":
+                loadUpgradeHistory();
+                loadRollbackVersions();
+                break;
             case "admin-logs":
                 loadPlatformLogs();
-                break;
-            case "upgrade":
-                loadUpgrade();
                 break;
         }
     }
@@ -426,7 +479,6 @@
 
                 function renderAppRow(app) {
         var statusLabels = { running: "运行中", stopped: "已停止", error: "异常" };
-        var statusLabels = { running: "运行中", stopped: "已停止", error: "异常" };
         var statusCls = { running: "badge-running", stopped: "badge-stopped", error: "badge-error" };
         var port = app.port || 5000;
         var isRunning = app.status === "running";
@@ -465,6 +517,52 @@
     //  应用市场
     // ============================================================
     let marketData = { items: [], total: 0 };
+
+    async function loadAdminDashboard() {
+        if (state.user?.role !== "admin") return;
+        try {
+            var res = await api("GET", "/admin/stats");
+            document.getElementById("adm-stat-users").textContent = res.total_users || "-";
+            document.getElementById("adm-stat-apps").textContent = res.total_apps || "-";
+            document.getElementById("adm-stat-running").textContent = res.running_apps || "-";
+            document.getElementById("adm-stat-logs").textContent = res.total_logs || "-";
+
+            // 磁盘使用率 + 进度条
+            var disk = res.disk_usage || {};
+            var diskEl = document.getElementById("adm-stat-disk");
+            var fillEl = document.getElementById("adm-disk-fill");
+            var cardEl = document.getElementById("adm-disk-card");
+            if (disk.usage_pct !== undefined) {
+                diskEl.textContent = disk.usage_pct + "%";
+                if (fillEl) {
+                    fillEl.style.width = disk.usage_pct + "%";
+                    fillEl.style.background = disk.usage_pct > 85 ? "var(--red-400)" : (disk.usage_pct > 70 ? "var(--orange-400)" : "var(--green-400)");
+                }
+                if (cardEl) cardEl.title = "已用 " + disk.used_gb + " GB / 共 " + disk.total_gb + " GB";
+            } else {
+                diskEl.textContent = "-";
+                if (fillEl) fillEl.style.width = "0%";
+            }
+
+            // 运行时间 + 启动时间点
+            var uptimeEl = document.getElementById("adm-stat-uptime");
+            var uptimeCard = document.getElementById("adm-uptime-card");
+            uptimeEl.textContent = res.uptime || "-";
+            if (uptimeCard && res.started_at) {
+                uptimeCard.title = "启动时间点: " + res.started_at;
+            }
+
+            // 最近审计日志
+            var auditEl = document.getElementById("adm-recent-audit");
+            if (auditEl && res.recent_audit && res.recent_audit.length > 0) {
+                auditEl.innerHTML = "<code>" + res.recent_audit.map(function(l) { return escapeHtml(l); }).join("\n") + "</code>";
+            } else if (auditEl) {
+                auditEl.innerHTML = "<code>暂无审计日志</code>";
+            }
+        } catch (err) {
+            toast(err.message, "error");
+        }
+    }
 
     async function loadMarket(page, filter) {
         page = page || state.marketPage || 1;
@@ -550,10 +648,11 @@
             const statusCls = { running: "badge-running", stopped: "badge-stopped", error: "badge-error" };
 
             DOM.detailInfo.innerHTML = `
-                <div class="info-item"><div class="info-label">应用 ID</div><div class="info-value"><code>${app.app_id}</code></div></div>
-                <div class="info-item"><div class="info-label">版本</div><div class="info-value">${app.version}</div></div>
-                <div class="info-item"><div class="info-label">状态</div><div class="info-value"><span class="badge ${statusCls[app.status]}">${statusLabels[app.status] || app.status}</span></div></div>
+                <div class="info-item"><div class="info-label">应用 ID</div><div class="info-value"><code>${escapeHtml(app.app_id)}</code></div></div>
+                <div class="info-item"><div class="info-label">版本</div><div class="info-value">${escapeHtml(app.version)}</div></div>
+                <div class="info-item"><div class="info-label">状态</div><div class="info-value"><span class="badge ${statusCls[app.status] || "badge-stopped"}">${escapeHtml(statusLabels[app.status] || app.status)}</span></div></div>
                 <div class="info-item"><div class="info-label">内存限制</div><div class="info-value">${app.max_memory_mb} MB</div></div>
+                <div class="info-item"><div class="info-label">CPU 时间预算</div><div class="info-value">${app.max_cpu_time_s || 300} 秒</div></div>
                 <div class="info-item"><div class="info-label">进程 PID</div><div class="info-value">${app.pid > 0 ? app.pid : "-"}</div></div>
                 <div class="info-item"><div class="info-label">所属者 ID</div><div class="info-value">${app.owner_id}</div></div>
                 <div class="info-item"><div class="info-label">创建时间</div><div class="info-value">${formatTime(app.created_at)}</div></div>
@@ -570,6 +669,7 @@
                 if (app.status === "running") {
                     actionsHtml += `<button class="btn btn-danger btn-sm" onclick="actionApp('${app.app_id}','stop',this)">⏹ 停止</button>`;
                     actionsHtml += `<button class="btn btn-sm" onclick="actionApp('${app.app_id}','restart',this)">⟳ 重启</button>`;
+                    actionsHtml += `<button class="btn btn-sm" onclick="visitApp('${app.app_id}', ${app.port || 5000})">↗ 访问</button>`;
                 } else {
                     actionsHtml += `<button class="btn btn-primary btn-sm" onclick="actionApp('${app.app_id}','start',this)">▶ 启动</button>`;
                 }
@@ -632,10 +732,20 @@
 
     window.actionApp = actionApp;
 
+    // 在浏览器新标签页中打开微应用
+    window.visitApp = function(appId, port) {
+        var token = state.token || localStorage.getItem("token") || "";
+        var baseUrl = window.location.origin + "/app/" + appId + "/";
+        if (token) {
+            baseUrl += "?token=" + encodeURIComponent(token);
+        }
+        window.open(baseUrl, "_blank");
+    };
+
 
     async function loadLogs(appId) {
         try {
-            const logs = await api("GET", `/apps/${appId}/logs?limit=50`);
+            const logs = await api("GET", `/apps/${appId}/logs?limit=1000`);
             if (!logs.items || logs.items.length === 0) {
                 DOM.logOutput.innerHTML = "<code>暂无日志</code>";
                 return;
@@ -652,7 +762,7 @@
             DOM.logOutput.innerHTML = html;
             DOM.logOutput.parentElement.scrollTop = DOM.logOutput.parentElement.scrollHeight;
         } catch (err) {
-            DOM.logOutput.innerHTML = `<code style="color:var(--red-400)">加载日志失败: ${err.message}</code>`;
+            DOM.logOutput.innerHTML = `<code style="color:var(--red-400)">加载日志失败: ${escapeHtml(err.message)}</code>`;
         }
     }
 
@@ -802,15 +912,42 @@
 
     var _logDataCache = null;
 
+    // 当前日志视图类型: platform / audit
+    var _currentLogType = "platform";
+
     async function loadPlatformLogs() {
+        // Check which log tab is active
+        var logTypeEl = document.querySelector(".log-tab.active");
+        _currentLogType = logTypeEl ? logTypeEl.dataset.logType : "platform";
+
+        if (_currentLogType === "audit") {
+            try {
+                var output = document.getElementById("platform-log-output");
+                var info = document.getElementById("log-file-info");
+                if (output) output.innerHTML = "<code>加载审计日志...</code>";
+
+                var res = await api("GET", "/admin/audit-logs?lines=500");
+                if (output) output.innerHTML = "<code>" + escapeHtml(res.content || "暂无审计日志") + "</code>";
+                if (info) info.textContent = "审计日志: 共 " + (res.total_lines || 0) + " 行 | 文件: " + (res.history && res.history.length > 0 ? res.history[0].file : "audit.*.log");
+                _logDataCache = res;
+            } catch (err) {
+                var output = document.getElementById("platform-log-output");
+                if (output) output.innerHTML = "<code>加载失败: " + escapeHtml(err.message) + "</code>";
+            }
+            return;
+        }
+
         try {
             const res = await api("GET", "/admin/logs?lines=500");
             _logDataCache = res;
 
-            // Populate log file selector
-            const select = document.getElementById("platform-log-select");
-            if (select) {
-                select.innerHTML = '<option value="platform.log">平台日志 (platform.log)</option>';
+           // Populate log file selector
+           const select = document.getElementById("platform-log-select");
+           var info = document.getElementById("log-file-info");
+           if (select) {
+                var today = new Date().toISOString().slice(0, 10);
+                var defaultKey = 'platform.' + today + '.log';
+                select.innerHTML = '<option value="' + defaultKey + '">平台日志 (' + defaultKey + ')</option>';
                 if (res.app_logs) {
                     res.app_logs.forEach(function(lf) {
                         var opt = document.createElement("option");
@@ -824,7 +961,11 @@
                 };
             }
 
-            displayLogContent(res, "platform.log");
+            displayLogContent(res, defaultKey);
+            if (info) {
+                var pl = res.platform_log || {};
+                info.textContent = "运行日志: 共 " + (pl.total_lines || 0) + " 行" + (pl.shown_lines ? " (显示 " + pl.shown_lines + " 行)" : "");
+            }
         } catch (err) {
             var output = document.getElementById("platform-log-output");
             if (output) output.innerHTML = "<code>加载失败: " + escapeHtml(err.message) + "</code>";
@@ -835,7 +976,7 @@
         var output = document.getElementById("platform-log-output");
         if (!output) return;
 
-        if (selectedFile === "platform.log" && logData.platform_log) {
+        if (selectedFile.startsWith("platform.") && selectedFile.endsWith(".log") && logData.platform_log) {
             var pl = logData.platform_log;
             output.innerHTML = "<code>" + escapeHtml(pl.content || "无日志内容") + "</code>" +
                 '<div style="margin-top:8px;font-size:11px;color:var(--text-muted);">共 ' +
@@ -851,240 +992,6 @@
                 output.innerHTML = "<code>未找到日志文件</code>";
             }
         }
-    }
-
-    // ============================================================
-    //  平台升级
-    // ============================================================
-    let upgradeFile = null;
-    let _upgradeInfo = null;
-
-    async function loadUpgrade() {
-        try {
-            const info = await api("GET", "/admin/upgrade/info");
-            _upgradeInfo = info;
-            var vEl = document.getElementById("upgrade-current-version");
-            if (vEl) vEl.textContent = "v" + (info.current_version || "-");
-            renderUpgradePending(info);
-            renderUpgradeBackups(info);
-            refreshUpgradeLog();
-        } catch (err) {
-            toast("加载升级信息失败: " + err.message, "error");
-        }
-    }
-
-    function renderUpgradePending(info) {
-        var box = document.getElementById("upgrade-pending-box");
-        if (!box) return;
-        var p = info.pending;
-        if (!p) {
-            box.innerHTML = '<div style="font-size:13px;color:var(--text-muted);padding:8px 0;">暂无待应用的升级包</div>';
-            return;
-        }
-        var html = '';
-        html += '<div style="background:var(--navy-800);border:1px solid var(--border-color);border-radius:8px;padding:16px;">';
-        html += '<div style="display:flex;flex-wrap:wrap;gap:16px 32px;font-size:13px;margin-bottom:12px;">';
-        html += '<div>目标版本：<b style="color:var(--cyan-400);">v' + escapeHtml(String(p.target_version || "未知")) + '</b></div>';
-        html += '<div>当前版本：<b>v' + escapeHtml(String(p.current_version || info.current_version || "-")) + '</b></div>';
-        html += '<div>包大小：' + escapeHtml(String(p.size_mb || 0)) + ' MB</div>';
-        html += '<div>上传时间：' + escapeHtml(String(p.uploaded_at || "-")) + '</div>';
-        html += '<div>上传者：' + escapeHtml(String(p.uploaded_by || "-")) + '</div>';
-        html += '<div>原始文件：' + escapeHtml(String(p.filename || "-")) + '</div>';
-        html += '</div>';
-        html += '<div style="display:flex;gap:10px;flex-wrap:wrap;">';
-        html += '<button class="btn btn-primary" data-action="upgrade-apply">🚀 应用升级并重启</button>';
-        html += '<button class="btn btn-outline" data-action="upgrade-cancel">取消暂存</button>';
-        html += '</div>';
-        // 手动命令 + systemd 提示
-        html += '<div style="margin-top:14px;font-size:12px;color:var(--text-muted);">';
-        if (!info.systemd) {
-            html += '<div style="color:var(--orange-400);margin-bottom:6px;">⚠️ 未检测到 systemd 服务（' + escapeHtml(String(info.service_name || "microcapsule")) + '），"应用升级"将无法自动重启，请在服务器手动执行下方命令：</div>';
-        } else {
-            html += '<div style="margin-bottom:6px;">若页面按钮无法自动触发（如权限不足），可在服务器手动执行：</div>';
-        }
-        html += '<div style="display:flex;gap:8px;align-items:center;">';
-        html += '<code id="upgrade-apply-cmd" style="flex:1;background:#0a0f1a;border:1px solid var(--border-color);border-radius:6px;padding:8px 10px;color:var(--cyan-400);font-size:12px;word-break:break-all;">' + escapeHtml(String(info.apply_command || "")) + '</code>';
-        html += '<button class="btn btn-sm" id="btn-copy-apply-cmd">📋 复制</button>';
-        html += '</div></div>';
-        html += '</div>';
-        box.innerHTML = html;
-        var copyBtn = document.getElementById("btn-copy-apply-cmd");
-        if (copyBtn) copyBtn.addEventListener("click", function() {
-            _copyText(info.apply_command || "");
-        });
-    }
-
-    function renderUpgradeBackups(info) {
-        var tbody = document.querySelector("#upgrade-backups-table tbody");
-        if (!tbody) return;
-        var backups = info.backups || [];
-        if (backups.length === 0) {
-            tbody.innerHTML = "<tr><td colspan='5'><div class='empty-state' style='padding:16px;'><p style='color:var(--text-muted);'>暂无历史备份（首次升级后会自动生成）</p></div></td></tr>";
-            return;
-        }
-        tbody.innerHTML = backups.map(function(b) {
-            var row = "<tr>";
-            row += "<td style='font-family:monospace;font-size:12px;word-break:break-all;'>" + escapeHtml(b.filename) + "</td>";
-            row += "<td>v" + escapeHtml(String(b.version || "-")) + "</td>";
-            row += "<td>" + escapeHtml(String(b.size_mb || 0)) + " MB</td>";
-            row += "<td>" + escapeHtml(String(b.created_at || "-")) + "</td>";
-            row += "<td class='col-actions'><button class='btn btn-sm btn-outline' data-action='upgrade-rollback' data-filename='" + escapeHtml(b.filename) + "'>↩ 回滚</button></td>";
-            row += "</tr>";
-            return row;
-        }).join("");
-    }
-
-    function selectUpgradeFile(file) {
-        var okExt = file.name.endsWith(".tar.gz") || file.name.endsWith(".tgz");
-        if (!okExt) {
-            toast("仅支持 .tar.gz / .tgz 平台升级包", "error");
-            return;
-        }
-        upgradeFile = file;
-        var info = document.getElementById("upgrade-upload-info");
-        var fn = document.getElementById("upgrade-upload-filename");
-        var bar = document.getElementById("upgrade-progress-bar");
-        var pct = document.getElementById("upgrade-upload-percent");
-        var st = document.getElementById("upgrade-upload-status");
-        if (info) info.classList.remove("hidden");
-        if (fn) fn.textContent = "已选择: " + file.name + " (" + (file.size / (1024*1024)).toFixed(1) + " MB)";
-        if (bar) bar.style.width = "0%";
-        if (pct) pct.textContent = "0%";
-        if (st) st.textContent = "正在上传并校验...";
-        startUpgradeUpload();
-    }
-
-    async function startUpgradeUpload() {
-        if (!upgradeFile) return;
-        var bar = document.getElementById("upgrade-progress-bar");
-        var pct = document.getElementById("upgrade-upload-percent");
-        var st = document.getElementById("upgrade-upload-status");
-        try {
-            var res = await apiUpload("/admin/upgrade/upload", upgradeFile, function(p) {
-                if (bar) bar.style.width = p + "%";
-                if (pct) pct.textContent = p + "%";
-            });
-            if (bar) bar.style.width = "100%";
-            if (st) st.textContent = "上传成功：" + (res.message || "");
-            toast("升级包已上传并校验通过", "success");
-            upgradeFile = null;
-            loadUpgrade();
-        } catch (err) {
-            if (bar) bar.style.width = "0%";
-            if (st) st.textContent = "上传失败: " + err.message;
-            toast("升级包上传失败", "error");
-            upgradeFile = null;
-        }
-    }
-
-    async function applyUpgrade() {
-        if (!confirm("确认应用升级？平台服务将在升级过程中重启，期间短暂不可用。")) return;
-        try {
-            var res = await api("POST", "/admin/upgrade/apply");
-            toast(res.message || "已请求升级", res.triggered ? "success" : "info");
-            var box = document.getElementById("upgrade-pending-box");
-            if (box) {
-                var note = document.createElement("div");
-                note.style.cssText = "margin-top:12px;padding:10px 12px;border-radius:6px;background:rgba(34,211,238,0.08);border:1px solid var(--border-color);font-size:13px;color:var(--text-primary);";
-                note.innerHTML = escapeHtml(res.detail || "") +
-                    (res.triggered ? "" : '<br><br>手动命令：<code style="color:var(--cyan-400);word-break:break-all;">' + escapeHtml(res.command || "") + "</code>");
-                box.appendChild(note);
-            }
-            if (res.triggered) {
-                // 服务即将重启，稍后自动刷新日志
-                setTimeout(refreshUpgradeLog, 6000);
-            }
-        } catch (err) {
-            toast("应用升级失败: " + err.message, "error");
-        }
-    }
-
-    async function cancelPending() {
-        if (!confirm("确认取消当前暂存的升级包？")) return;
-        try {
-            await api("DELETE", "/admin/upgrade/pending");
-            toast("已取消暂存的升级包", "success");
-            loadUpgrade();
-        } catch (err) {
-            toast("取消失败: " + err.message, "error");
-        }
-    }
-
-    async function rollbackBackup(filename) {
-        if (!filename) return;
-        if (!confirm("确认回滚到备份 " + filename + " ？\n注意：回滚仅还原代码与配置，不回退数据库结构。")) return;
-        try {
-            var res = await api("POST", "/admin/upgrade/rollback", { filename: filename });
-            toast(res.message || "已请求回滚", res.triggered ? "success" : "info");
-            if (!res.triggered && res.command) {
-                _copyText(res.command);
-                toast("已复制手动回滚命令到剪贴板", "info");
-            }
-            if (res.triggered) setTimeout(refreshUpgradeLog, 6000);
-        } catch (err) {
-            toast("回滚失败: " + err.message, "error");
-        }
-    }
-
-    async function refreshUpgradeLog() {
-        var out = document.getElementById("upgrade-log-output");
-        if (!out) return;
-        try {
-            var res = await api("GET", "/admin/upgrade/apply-log?lines=300");
-            out.innerHTML = "<code>" + escapeHtml(res.content || "（暂无升级日志）") + "</code>";
-        } catch (err) {
-            out.innerHTML = "<code>加载升级日志失败: " + escapeHtml(err.message) + "</code>";
-        }
-    }
-
-    function _copyText(text) {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(function() {
-                toast("已复制到剪贴板", "success");
-            }).catch(function() { _fallbackCopy(text); });
-        } else {
-            _fallbackCopy(text);
-        }
-    }
-    function _fallbackCopy(text) {
-        var ta = document.createElement("textarea");
-        ta.value = text;
-        document.body.appendChild(ta);
-        ta.select();
-        try { document.execCommand("copy"); toast("已复制到剪贴板", "success"); } catch (e) {}
-        document.body.removeChild(ta);
-    }
-
-    function bindUpgradeUI() {
-        var zone = document.getElementById("upgrade-upload-zone");
-        var input = document.getElementById("upgrade-file-input");
-        var selectBtn = document.getElementById("btn-upgrade-select");
-        if (input) input.addEventListener("change", function() {
-            if (input.files && input.files.length > 0) selectUpgradeFile(input.files[0]);
-            input.value = "";
-        });
-        if (selectBtn) selectBtn.addEventListener("click", function(e) {
-            e.stopPropagation();
-            if (input) input.click();
-        });
-        if (zone) {
-            zone.addEventListener("click", function(e) {
-                if (e.target === zone || e.target.tagName === "P" || e.target.closest(".upload-icon-wrap")) {
-                    if (input) input.click();
-                }
-            });
-            zone.addEventListener("dragover", function(e) { e.preventDefault(); zone.classList.add("dragover"); });
-            zone.addEventListener("dragleave", function() { zone.classList.remove("dragover"); });
-            zone.addEventListener("drop", function(e) {
-                e.preventDefault();
-                zone.classList.remove("dragover");
-                if (e.dataTransfer.files.length > 0) selectUpgradeFile(e.dataTransfer.files[0]);
-            });
-        }
-        var refreshBtn = document.getElementById("btn-refresh-upgrade");
-        if (refreshBtn) refreshBtn.addEventListener("click", loadUpgrade);
-        var refreshLogBtn = document.getElementById("btn-refresh-upgrade-log");
-        if (refreshLogBtn) refreshLogBtn.addEventListener("click", refreshUpgradeLog);
     }
 
     // ============================================================
@@ -1132,7 +1039,16 @@
         e.preventDefault();
         DOM.uploadZone.classList.remove("dragover");
         const files = e.dataTransfer.files;
-        if (files.length > 0) selectFile(files[0]);
+        if (files.length > 0) {
+            const f = files[0];
+            if (!f.name.endsWith(".zip")) {
+                DOM.uploadZone.classList.add("drag-invalid");
+                setTimeout(function(){ DOM.uploadZone.classList.remove("drag-invalid"); }, 600);
+                toast("仅支持 ZIP 格式，已拒绝“" + f.name + "”", "error");
+                return;
+            }
+            selectFile(f);
+        }
     });
 
     function selectFile(file) {
@@ -1140,8 +1056,8 @@
             toast("仅支持 ZIP 格式", "error");
             return;
         }
-        if (file.size > 50 * 1024 * 1024) {
-            toast("文件大小不能超过 50MB", "error");
+        if (file.size > 100 * 1024 * 1024) {
+            toast("文件大小不能超过 100MB", "error");
             return;
         }
         uploadFile = file;
@@ -1158,27 +1074,37 @@
 
         try {
             DOM.uploadStatus.textContent = "正在上传...";
-            const res = await apiUpload("/apps/upload", uploadFile, (pct) => {
-                DOM.uploadProgressBar.style.width = `${pct}%`;
-            });
+           const res = await apiUpload("/apps/upload", uploadFile, (pct) => {
+               DOM.uploadProgressBar.style.width = `${pct}%`;
+                if (DOM.uploadPercent) DOM.uploadPercent.textContent = `${pct}%`;
+           });
 
-            DOM.uploadProgressBar.style.width = "100%";
-            DOM.uploadStatus.textContent = `上传成功: ${res.app?.name || res.message}`;
-            toast("应用上传成功", "success");
-            uploadFile = null;
-            resetFileInput();
+           DOM.uploadProgressBar.style.width = "100%";
+            if (DOM.uploadPercent) DOM.uploadPercent.textContent = "100%";
+           DOM.uploadStatus.textContent = `上传成功: ${res.app?.name || res.message}`;
+            DOM.uploadCancelBtn.classList.add("hidden");
+           toast("应用上传成功", "success");
+            loadUploadHistory(window._uploadFilter || "");
+           uploadFile = null;
+           resetFileInput();
+            setTimeout(function(){
+                var el = document.getElementById("upload-history");
+                if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+            }, 300);
 
-            setTimeout(() => {
-                DOM.uploadInfo.classList.add("hidden");
-                DOM.uploadProgressBar.style.width = "0%";
-            }, 3000);
+           setTimeout(function() {
+               DOM.uploadInfo.classList.add("hidden");
+               DOM.uploadProgressBar.style.width = "0%";
+                if (DOM.uploadPercent) DOM.uploadPercent.textContent = "0%";
+           }, 3000);
         } catch (err) {
+            DOM.uploadCancelBtn.classList.add("hidden");
             DOM.uploadStatus.textContent = `上传失败`;
             DOM.uploadProgressBar.style.width = "0%";
             // 如果错误信息包含换行（扫描详情），用 <pre> 显示
             if (err.message.includes("\n")) {
                 const lines = err.message.split("\n");
-                DOM.uploadStatus.innerHTML = "<strong>" + lines[0] + "</strong><pre style=\"margin-top:8px;font-size:12px;color:var(--red-400);background:rgba(239,68,68,0.05);padding:10px;border-radius:4px;max-height:300px;overflow-y:auto;\">" + lines.slice(1).join("\n") + "</pre>";
+                DOM.uploadStatus.innerHTML = "<strong>" + escapeHtml(lines[0]) + "</strong><pre style=\"margin-top:8px;font-size:12px;color:var(--red-400);background:rgba(239,68,68,0.05);padding:10px;border-radius:4px;max-height:300px;overflow-y:auto;\">" + escapeHtml(lines.slice(1).join("\n")) + "</pre>";
             } else {
                 DOM.uploadStatus.textContent = `上传失败: ${err.message}`;
             }
@@ -1228,12 +1154,19 @@
             adminUsersData = res.items || [];
 
             var keyword = (DOM.adminUserSearch ? DOM.adminUserSearch.value.trim().toLowerCase() : "");
-            var filtered = keyword
-                ? adminUsersData.filter(function(u) {
+            var roleFilter = document.getElementById("admin-role-filter");
+            var selectedRole = roleFilter ? roleFilter.value : "all";
+
+            var filtered = adminUsersData;
+            if (keyword) {
+                filtered = filtered.filter(function(u) {
                     return u.username.toLowerCase().indexOf(keyword) !== -1 ||
                         (u.display_name || "").toLowerCase().indexOf(keyword) !== -1;
-                  })
-                : adminUsersData;
+                  });
+            }
+            if (selectedRole !== "all") {
+                filtered = filtered.filter(function(u) { return u.role === selectedRole; });
+            }
 
             if (filtered.length === 0) {
                 DOM.adminUsersTable.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:24px;">' + (keyword ? '未找到匹配的用户' : '暂无用户数据') + '</td></tr>';
@@ -1302,6 +1235,40 @@
     };
 
     // ============================================================
+    //  上传记录
+    async function loadUploadHistory(search) {
+        try {
+            var url = "/apps/upload/history?page=1&page_size=20";
+            if (search) url += "&app_id=" + encodeURIComponent(search);
+            window._uploadFilter = search || "";
+            var res = await api("GET", url);
+            var html = "";
+            if (!res.items || res.items.length === 0) {
+                html = '<p style="color:var(--text-muted);font-size:13px;padding:8px 0;">暂无上传记录</p>';
+            } else {
+                html = '<table class="data-table"><thead><tr><th>应用ID</th><th>版本</th><th>文件名</th><th>大小</th><th>时间</th><th>状态</th></tr></thead><tbody>';
+                res.items.forEach(function(r) {
+                    var statusCls = r.status === "success" ? "badge-running" : "badge-error";
+                    var statusLabel = r.status === "success" ? "成功" : (r.status === "failed" ? "失败" : r.status);
+                    var fileSize = r.file_size ? (r.file_size > 1024*1024 ? (r.file_size/1024/1024).toFixed(1)+"MB" : (r.file_size/1024).toFixed(1)+"KB") : "-";
+                    html += "<tr>"
+                        + "<td><code>" + escapeHtml(r.app_id) + "</code></td>"
+                        + "<td>" + escapeHtml(r.version) + "</td>"
+                        + "<td style='max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>" + escapeHtml(r.file_name || "-") + "</td>"
+                        + "<td>" + fileSize + "</td>"
+                        + "<td>" + formatTime(r.created_at) + "</td>"
+                        + "<td><span class='badge " + statusCls + "'>" + statusLabel + "</span></td>"
+                        + "</tr>";
+                });
+                html += "</tbody></table>";
+            }
+            document.getElementById("upload-history-list").innerHTML = html;
+        } catch (err) {
+            document.getElementById("upload-history-list").innerHTML = '<p style="color:var(--text-muted);font-size:13px;padding:8px 0;">加载上传记录失败: ' + escapeHtml(err.message) + '</p>';
+        }
+    }
+
+// ============================================================
     //  定时任务
     // ============================================================
     var tasksData = [];
@@ -1462,6 +1429,110 @@
 
     // ============================================================
     // ============================================================
+//  平台升级管理
+// ============================================================
+var _selectedUpgradeFile = null;
+
+async function loadUpgradeHistory() {
+    if (DOM.upgradeHistoryTable) {
+        DOM.upgradeHistoryTable.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:24px;">加载中...</td></tr>';
+    }
+    try {
+        var res = await api("GET", "/admin/upgrade/list");
+        var items = res.items || [];
+        if (!DOM.upgradeHistoryTable) return;
+        if (items.length === 0) {
+            DOM.upgradeHistoryTable.innerHTML = '<tr><td colspan="7"><div class="empty-state"><p>暂无升级记录</p></div></td></tr>';
+        } else {
+            DOM.upgradeHistoryTable.innerHTML = items.map(function(u, idx) {
+                var statusCls = { pending: "badge-stopped", applied: "badge-running", failed: "badge-error" }[u.status] || "badge-stopped";
+                var statusLabel = { pending: "待应用", applied: "已应用", failed: "失败" }[u.status] || u.status;
+                var fileSize = u.file_size > 1024*1024 ? (u.file_size/1024/1024).toFixed(1)+"MB" : (u.file_size/1024).toFixed(1)+"KB";
+                return '<tr>'
+                    + '<td>' + (idx + 1) + '</td>'
+                    + '<td><strong>' + escapeHtml(u.version) + '</strong></td>'
+                    + '<td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(u.file_name) + '</td>'
+                    + '<td>' + fileSize + '</td>'
+                    + '<td>' + escapeHtml(u.description || "-") + '</td>'
+                    + '<td><span class="badge ' + statusCls + '">' + statusLabel + '</span></td>'
+                    + '<td>' + formatTime(u.created_at) + '</td>'
+                    + '</tr>';
+            }).join("");
+        }
+    } catch (err) {
+        if (DOM.upgradeHistoryTable) {
+            DOM.upgradeHistoryTable.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--red-400);">加载失败: ' + escapeHtml(err.message) + '</td></tr>';
+        }
+    }
+}
+
+// 版本回滚
+async function loadRollbackVersions() {
+    try {
+        var res = await api("GET", "/admin/upgrade/rollback/versions");
+        var snapshots = res.snapshots || [];
+        var tbody = document.querySelector("#rollback-table tbody");
+        if (!tbody) return;
+        if (snapshots.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:24px;">\u6682\u65e0\u53ef\u7528\u5feb\u7167\uff0c\u4e0a\u4f20\u5347\u7ea7\u5305\u540e\u4f1a\u81ea\u52a8\u521b\u5efa</td></tr>';
+            return;
+        }
+        tbody.innerHTML = snapshots.map(function(s, idx) {
+            var ts = s.full_timestamp || "";
+            var fmtted = ts.length === 14
+                ? ts.slice(0,4) + "-" + ts.slice(4,6) + "-" + ts.slice(6,8) + " " + ts.slice(8,10) + ":" + ts.slice(10,12) + ":" + ts.slice(12,14)
+                : ts;
+            var displayVersion = ts.length === 14
+                ? escapeHtml(s.version) + "_" + ts
+                : escapeHtml(s.version);
+            return "<tr>"
+                + "<td style='text-align:center;color:var(--text-muted);font-size:12px;'>" + (idx + 1) + "</td>"
+                + "<td><strong>" + displayVersion + "</strong></td>"
+                + "<td>" + fmtted + "</td>"
+                + "<td>" + s.size_kb + " KB</td>"
+                + '<td><button class="btn btn-sm btn-danger" onclick="handleRollback(\'' + s.file + '\')">\u21a9 \u56de\u6eda\u5230\u6b64\u7248\u672c</button></td>'
+                + "</tr>";
+        }).join("");
+    } catch (err) {
+        toast(err.message, "error");
+    }
+}
+
+async function handleManualBackup() {
+    var btn = document.getElementById("btn-manual-backup");
+    if (btn) { btn.disabled = true; btn.textContent = "\u23f3 \u5907\u4efd\u4e2d..."; }
+    try {
+        var res = await api("POST", "/admin/upgrade/backup");
+        toast("\u5907\u4efd\u6210\u529f: " + res.snapshot.file, "success");
+        loadRollbackVersions();
+    } catch (err) {
+        toast("\u5907\u4efd\u5931\u8d25: " + err.message, "error");
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "\ud83d\udcbe \u4e00\u952e\u5907\u4efd"; }
+    }
+}
+
+function handleRollback(snapshotFile) {
+    if (!confirm("\u786e\u5b9a\u8981\u56de\u6eda\u5230 " + snapshotFile + " \u5417\uff1f\n\n\u56de\u6eda\u5c06\u8986\u76d6\u9879\u76ee\u6587\u4ef6\uff0c\u4f46\u4e0d\u4f1a\u5f71\u54cd\u6570\u636e\u5e93\u548c\u65e5\u5fd7\u3002\n\u56de\u6eda\u524d\u4f1a\u81ea\u52a8\u5907\u4efd\u5f53\u524d\u6587\u4ef6\uff0c\u4ee5\u4fbf\u518d\u6b21\u6062\u590d\u3002")) {
+        return;
+    }
+    var statusEl = document.getElementById("rollback-status");
+    if (statusEl) statusEl.innerHTML = '<span style="color:var(--text-muted);">\u23f3 \u56de\u6eda\u4e2d\uff0c\u8bf7\u7a0d\u5019...</span>';
+    api("POST", "/admin/upgrade/rollback", { file: snapshotFile })
+        .then(function(res) {
+            toast("\u56de\u6eda\u6210\u529f", "success");
+            if (statusEl) statusEl.innerHTML = '<span style="color:var(--green-400);">\u2705 ' + escapeHtml(res.message) + ' \uff08\u53cd\u5411\u5907\u4efd: ' + res.reverse_backup + '\uff09</span>';
+            setTimeout(function() {
+                confirmRestart("\u5df2\u4ece\u5feb\u7167\u6062\u590d");
+            }, 500);
+        })
+        .catch(function(err) {
+            toast("\u56de\u6eda\u5931\u8d25: " + err.message, "error");
+            if (statusEl) statusEl.innerHTML = '<span style="color:var(--red-400);">\u274c \u56de\u6eda\u5931\u8d25: ' + escapeHtml(err.message) + '</span>';
+        });
+}
+
+// ============================================================
 //  管理员重置用户密码
 // ============================================================
 window.resetUserPassword = async function (userId, username) {
@@ -1619,6 +1690,18 @@ function formatTime(iso) {
         });
     });
 
+    // 系统管理分组展开/收起（无箭头，点击父项切换）
+    var adminGroup = document.getElementById("nav-admin-group");
+    if (adminGroup) {
+        var parent = adminGroup.querySelector(".nav-parent");
+        if (parent) {
+            parent.addEventListener("click", function(e) {
+                e.preventDefault();
+                adminGroup.classList.toggle("expanded");
+            });
+        }
+    }
+
     // 密码修改弹窗
     var cpForm = document.getElementById("change-password-form");
     if (cpForm) cpForm.addEventListener("submit", handleChangePassword);
@@ -1648,18 +1731,13 @@ function formatTime(iso) {
                 if (uid) handleResetPassword(uid);
                 break;
             case "visit":
-                var port = btn.dataset.port || 5000;
-                var baseUrl = window.location.protocol + "//" + window.location.hostname + ":" + port;
+                var appId = btn.dataset.appid || "";
+                var token = state.token || localStorage.getItem("token") || "";
+                var baseUrl = window.location.origin + "/app/" + appId + "/";
+                if (token) {
+                    baseUrl += "?token=" + encodeURIComponent(token);
+                }
                 window.open(baseUrl, "_blank");
-                break;
-            case "upgrade-apply":
-                applyUpgrade();
-                break;
-            case "upgrade-cancel":
-                cancelPending();
-                break;
-            case "upgrade-rollback":
-                rollbackBackup(btn.dataset.filename);
                 break;
         }
     });
@@ -1833,6 +1911,112 @@ function formatTime(iso) {
         });
     }
 
+    // 日志标签切换（运行日志 / 审计日志）
+    document.addEventListener("click", function(e) {
+        var tab = e.target.closest(".log-tab");
+        if (!tab) return;
+        document.querySelectorAll(".log-tab").forEach(function(t) {
+            t.classList.remove("active");
+            t.style.background = "transparent";
+            t.style.color = "var(--text-muted)";
+        });
+        tab.classList.add("active");
+        tab.style.background = "var(--navy-600)";
+        tab.style.color = "var(--text-primary)";
+        loadPlatformLogs();
+    });
+
+    // 用户角色筛选
+    document.addEventListener("change", function(e) {
+        if (e.target.id === "admin-role-filter") {
+            loadAdminUsers();
+        }
+    });
+
+    // 平台升级 - 选择文件
+    if (DOM.btnSelectUpgrade) {
+        DOM.btnSelectUpgrade.addEventListener("click", function() {
+            DOM.upgradeFileInput.click();
+        });
+    }
+    if (DOM.upgradeFileInput) {
+        DOM.upgradeFileInput.addEventListener("change", function() {
+            _selectedUpgradeFile = this.files[0];
+            if (_selectedUpgradeFile) {
+                DOM.upgradeFileInfo.textContent = "已选择: " + _selectedUpgradeFile.name + " (" + (_selectedUpgradeFile.size/1024).toFixed(1) + "KB)";
+                DOM.btnUploadUpgrade.disabled = false;
+            } else {
+                DOM.upgradeFileInfo.textContent = "";
+                DOM.btnUploadUpgrade.disabled = true;
+            }
+        });
+    }
+    // 平台升级 - 上传
+    if (DOM.btnUploadUpgrade) {
+        DOM.btnUploadUpgrade.addEventListener("click", function() {
+            var version = DOM.upgradeVersion.value.trim();
+            var desc = DOM.upgradeDesc.value.trim();
+            if (!version) { toast("请输入版本号", "error"); return; }
+            if (!_selectedUpgradeFile) { toast("请选择升级包文件", "error"); return; }
+
+            DOM.btnUploadUpgrade.disabled = true;
+            DOM.btnUploadUpgrade.textContent = "⏳ 上传中...";
+            DOM.upgradeUploadStatus.textContent = "上传中...";
+            DOM.upgradeUploadStatus.style.color = "var(--text-muted)";
+
+            var xhr = new XMLHttpRequest();
+            xhr.open("POST", API_BASE + "/admin/upgrade/upload");
+            if (state.token) xhr.setRequestHeader("Authorization", "Bearer " + state.token);
+
+            xhr.upload.onprogress = function(e) {
+                if (e.lengthComputable) {
+                    var pct = Math.round((e.loaded / e.total) * 100);
+                    DOM.upgradeUploadStatus.textContent = "上传中 " + pct + "%";
+                }
+            };
+
+            xhr.onload = function() {
+                try {
+                    var body = JSON.parse(xhr.responseText);
+                    if (xhr.status >= 400) {
+                        throw new Error(body.detail || "上传失败");
+                    }
+                    toast("升级包上传成功: v" + version, "success");
+                    DOM.upgradeUploadStatus.textContent = "上传成功";
+                    DOM.upgradeUploadStatus.style.color = "var(--green-400)";
+                    DOM.upgradeVersion.value = "";
+                    DOM.upgradeDesc.value = "";
+                    DOM.upgradeFileInfo.textContent = "";
+                    _selectedUpgradeFile = null;
+                    DOM.upgradeFileInput.value = "";
+                    DOM.upgradeFileInfo.textContent = "";
+                    DOM.btnUploadUpgrade.disabled = true;
+                    loadUpgradeHistory();
+                    loadRollbackVersions();
+                    setTimeout(function() {
+                        confirmRestart("\u5347\u7ea7\u5305\u5df2\u5e94\u7528");
+                    }, 500);
+                } catch(e) {
+                    toast(e.message, "error");
+                    DOM.upgradeUploadStatus.textContent = "上传失败: " + e.message;
+                    DOM.upgradeUploadStatus.style.color = "var(--red-400)";
+                }
+                DOM.btnUploadUpgrade.textContent = "⬆ 上传";
+            };
+            xhr.onerror = function() {
+                toast("网络错误", "error");
+                DOM.btnUploadUpgrade.disabled = false;
+                DOM.btnUploadUpgrade.textContent = "⬆ 上传";
+            };
+
+            var fd = new FormData();
+            fd.append("file", _selectedUpgradeFile);
+            fd.append("version", version);
+            fd.append("description", desc);
+            xhr.send(fd);
+        });
+    }
+
     DOM.createUserForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         const username = DOM.cuUsername.value.trim();
@@ -1857,6 +2041,20 @@ function formatTime(iso) {
     // ============================================================
     //  初始化
     // ============================================================
+    // 暴露回滚函数到全局（供 onclick 调用）
+    window.loadRollbackVersions = loadRollbackVersions;
+    window.handleManualBackup = handleManualBackup;
+    window.handleRollback = handleRollback;
+
+    // 重启服务确认弹窗
+    window.confirmRestart = function(message) {
+        if (confirm(message + "\n\n\u662f\u5426\u7acb\u5373\u91cd\u542f\u670d\u52a1\uff1f")) {
+            api("POST", "/admin/restart")
+                .then(function(res) { toast(res.message, "info"); })
+                .catch(function(err) { toast("\u91cd\u542f\u5931\u8d25: " + err.message, "error"); });
+        }
+    };
+
     async function init() {
         // 恢复登录状态
         const savedUser = localStorage.getItem("user");
@@ -1917,7 +2115,34 @@ function formatTime(iso) {
     // 每秒更新一次时钟
     _updateClock();
     setInterval(_updateClock, 1000);
-    // 绑定平台升级页面交互
-    bindUpgradeUI();
     init();
+})();
+
+// 15分钟无操作自动登出
+(function() {
+    var INACTIVITY_TIMEOUT = 15 * 60 * 1000;
+    var _inactivityTimer = null;
+
+    function resetInactivityTimer() {
+        if (_inactivityTimer) clearTimeout(_inactivityTimer);
+        if (!state.token) return;
+        _inactivityTimer = setTimeout(function() {
+            state.token = null;
+            state.user = null;
+            localStorage.removeItem("token");
+            localStorage.removeItem("user");
+            document.querySelectorAll(".page").forEach(function(p) { p.classList.remove("active"); });
+            document.querySelectorAll(".nav-item").forEach(function(n) { n.classList.remove("active"); });
+            var loginModal = document.getElementById("login-modal");
+            if (loginModal) loginModal.classList.remove("hidden");
+            var loginError = document.getElementById("login-error");
+            if (loginError) loginError.textContent = "\u957f\u65f6\u95f4\u672a\u64cd\u4f5c\uff0c\u8bf7\u91cd\u65b0\u767b\u5f55";
+        }, INACTIVITY_TIMEOUT);
+    }
+
+    var events = ["mousedown", "mousemove", "keydown", "scroll", "touchstart", "click"];
+    events.forEach(function(evt) {
+        document.addEventListener(evt, resetInactivityTimer, { passive: true });
+    });
+    resetInactivityTimer();
 })();
