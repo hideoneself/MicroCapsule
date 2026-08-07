@@ -360,8 +360,12 @@ async def proxy_micro_app(app_id: str, path: str, request: Request):
     """通过主平台代理访问微应用的 Web 界面 (http://host:8080/app/{app_id}/)"""
     from app.database import SessionLocal
     from app.models.app import MicroApp
-    from app.services.auth import get_current_user_no_error
-    from app.services.auth import get_client_ip
+    from app.services.auth import (
+        get_current_user_no_error,
+        get_user_info_from_token,
+        create_app_access_token,
+        get_client_ip,
+    )
     import requests
 
     # 验证登录：支持 Authorization 头 或 URL 查询参数 ?token=xxx
@@ -396,8 +400,10 @@ async def proxy_micro_app(app_id: str, path: str, request: Request):
         if app.status != "running" or app.port <= 0:
             return JSONResponse(status_code=503, content={"detail": "微应用未运行"})
 
-        # 审计日志
+        # 解析用户身份（支持 Authorization 头 / cookie / token 参数）
         user_info = get_current_user_no_error(request)
+        if user_info is None and bearer_token.startswith("Bearer "):
+            user_info = get_user_info_from_token(bearer_token[len("Bearer "):])
         username = user_info["username"] if user_info else "unknown"
         audit_logger.info(
             f"user={username} ip={client_ip} action=access_app "
@@ -418,7 +424,17 @@ async def proxy_micro_app(app_id: str, path: str, request: Request):
             k: v for k, v in request.headers.items()
             if k.lower() not in ("host", "content-length", "connection")
         }
-        headers["Authorization"] = bearer_token
+        if user_info:
+            # 换发短期受限应用令牌（5 分钟、限定本应用、含用户身份与角色），
+            # 不向微应用透传平台 JWT，防止应用冒充用户调用平台 API。
+            scoped_token = create_app_access_token(user_info, app_id)
+            headers["Authorization"] = f"Bearer {scoped_token}"
+        elif auth_header.startswith("Bearer "):
+            # 应用自有令牌原样透传（兼容微应用自己的鉴权体系）
+            headers["Authorization"] = auth_header
+        else:
+            # 无有效平台身份且无自有令牌：不向应用透传任何 Authorization
+            headers.pop("Authorization", None)
         headers["X-Forwarded-For"] = request.client.host if request.client else "127.0.0.1"
         headers["X-Forwarded-Host"] = request.headers.get("host", "localhost")
         headers["X-Forwarded-Prefix"] = f"/app/{app_id}"

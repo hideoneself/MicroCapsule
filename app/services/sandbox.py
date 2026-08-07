@@ -88,6 +88,8 @@ SECCOMP_RET_KILL_PROCESS = 0x80000000
 # 应用启动互斥（防止同一应用被并发启动，如调度器与 API 同时触发）
 _start_lock = threading.Lock()
 _starting_app_ids = set()
+# 端口分配互斥（防止两个不同应用并发启动时分配到同一端口）
+_port_alloc_lock = threading.Lock()
 
 
 def is_app_starting(app_id: str) -> bool:
@@ -1155,10 +1157,11 @@ def run_app_in_sandbox(app: MicroApp, db: Session) -> int:
         raise SandboxError("应用正在启动中，请稍候再试")
     sandbox = None
     try:
-        # 分配端口
-        app.port = allocate_port(db, app.app_id)
-        app.updated_at = utcnow()
-        db.commit()
+        # 分配端口并落库（全局锁：分配+提交原子化，避免两个应用分到同一端口）
+        with _port_alloc_lock:
+            app.port = allocate_port(db, app.app_id)
+            app.updated_at = utcnow()
+            db.commit()
 
         sandbox = MicroAppSandbox(app, db)
         sandbox.create_venv()

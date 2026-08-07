@@ -4,11 +4,17 @@
 运行: python3 tests/test_fixes.py
 """
 import io
+import base64
+import datetime
+import hashlib
+import hmac
+import json
 import os
 import shutil
 import struct
 import sys
 import tempfile
+import time
 import types
 import unittest
 import zipfile
@@ -22,7 +28,13 @@ def _install_stub(name, obj=None):
 def _stub_third_party():
     """为依赖 FastAPI/SQLAlchemy/jose 的模块建立最小桩"""
     fastapi = types.ModuleType("fastapi")
-    fastapi.HTTPException = type("HTTPException", (Exception,), {})
+    class HTTPException(Exception):
+        def __init__(self, *args, status_code=500, detail="", headers=None):
+            super().__init__(*args)
+            self.status_code = status_code
+            self.detail = detail
+            self.headers = headers or {}
+    fastapi.HTTPException = HTTPException
     fastapi.status = types.SimpleNamespace(
         HTTP_401_UNAUTHORIZED=401,
         HTTP_403_FORBIDDEN=403,
@@ -48,8 +60,47 @@ def _stub_third_party():
     _install_stub("fastapi.security", fastapi_security)
 
     jose = types.ModuleType("jose")
-    jose.JWTError = Exception
+
+    class JWTError(Exception):
+        pass
+    jose.JWTError = JWTError
     jose.jwt = types.ModuleType("jose.jwt")
+
+    def _b64url(data):
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+    def _unb64url(s):
+        return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+    def _sign(msg, key):
+        return hmac.new(key.encode(), msg, hashlib.sha256).digest()
+
+    def _encode(payload, key, algorithm="HS256"):
+        header = {"alg": "HS256", "typ": "JWT"}
+        def _default(o):
+            if isinstance(o, datetime.datetime):
+                return int(o.timestamp())
+            raise TypeError(f"not serializable: {o!r}")
+        seg1 = _b64url(json.dumps(header, separators=(",", ":")).encode())
+        seg2 = _b64url(json.dumps(payload, separators=(",", ":"), default=_default).encode())
+        sig = _b64url(_sign(f"{seg1}.{seg2}".encode(), key))
+        return f"{seg1}.{seg2}.{sig}"
+
+    def _decode(token, key, algorithms=None):
+        parts = token.split(".")
+        if len(parts) != 3:
+            raise JWTError("bad token")
+        msg = f"{parts[0]}.{parts[1]}".encode()
+        expected = _b64url(_sign(msg, key))
+        if not hmac.compare_digest(parts[2], expected):
+            raise JWTError("bad signature")
+        payload = json.loads(_unb64url(parts[1]))
+        if payload.get("exp") and payload["exp"] < time.time():
+            raise JWTError("expired")
+        return payload
+
+    jose.jwt.encode = _encode
+    jose.jwt.decode = _decode
     _install_stub("jose", jose)
     _install_stub("jose.jwt", jose.jwt)
 
@@ -110,11 +161,19 @@ _stub_third_party()
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import jose  # noqa: E402 (桩模块)
+from fastapi import HTTPException  # noqa: E402 (桩模块)
+
 from app.api.common import clamp_page, safe_archive_name, is_within  # noqa: E402
 from app.services.scheduler import _field_matches, _match_cron  # noqa: E402
 from app.services.auth import (  # noqa: E402
     validate_password,
     validate_username,
+    create_app_access_token,
+    get_user_info_from_token,
+    get_current_user,
+    APP_TOKEN_TYP,
+    APP_TOKEN_TTL_SECONDS,
 )
 from app.services.sandbox import (  # noqa: E402
     MicroAppSandbox,
@@ -189,6 +248,30 @@ class TestPasswordAndUsername(unittest.TestCase):
         self.assertIsNotNone(validate_username("a b"))
         self.assertIsNotNone(validate_username("a" * 33))
         self.assertIsNotNone(validate_username("../evil"))
+
+
+class TestAppToken(unittest.TestCase):
+    def test_scoped_token_and_rejection(self):
+        info = {"id": 7, "username": "dev1", "role": "developer", "password_version": 2}
+        token = create_app_access_token(info, "myapp")
+
+        # 载荷含用户身份/角色，并限定目标应用、短期过期
+        payload = jose.jwt.decode(token, "test-secret")
+        self.assertEqual(payload["typ"], APP_TOKEN_TYP)
+        self.assertEqual(payload["sub"], "7")
+        self.assertEqual(payload["username"], "dev1")
+        self.assertEqual(payload["role"], "developer")
+        self.assertEqual(payload["app_id"], "myapp")
+        self.assertGreater(payload["exp"] - time.time(), APP_TOKEN_TTL_SECONDS - 60)
+
+        # 应用令牌不能被当作平台身份
+        self.assertIsNone(get_user_info_from_token(token))
+
+        # 平台 API 鉴权必须拒绝应用令牌
+        creds = types.SimpleNamespace(credentials=token)
+        with self.assertRaises(HTTPException) as cm:
+            get_current_user(creds, None)
+        self.assertEqual(cm.exception.status_code, 401)
 
 
 class TestZipValidation(unittest.TestCase):

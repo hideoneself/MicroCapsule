@@ -24,6 +24,12 @@ bearer_scheme = HTTPBearer(auto_error=False)
 # 角色层级（数字越大权限越高）
 ROLE_HIERARCHY = {"user": 0, "developer": 1, "admin": 2}
 
+# 微应用代理令牌的类型标识：平台鉴权必须拒绝此类令牌，
+# 防止微应用拿到用户令牌后冒充用户调用平台 API。
+APP_TOKEN_TYP = "microapp"
+# 应用令牌有效期（秒）：短期失效，降低泄露影响
+APP_TOKEN_TTL_SECONDS = 300
+
 # 用户名规范：3-32 位字母/数字/下划线
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,32}$")
 
@@ -116,6 +122,11 @@ def get_current_user(
         payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
         user_id: str = payload.get("sub")
         if user_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="无效的令牌"
+            )
+        if payload.get("typ") == APP_TOKEN_TYP:
+            # 应用代理令牌不能用于平台 API
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="无效的令牌"
             )
@@ -219,17 +230,14 @@ def require_password_changed(
     )
 
 
-def get_current_user_no_error(request: Request) -> Optional[dict]:
+def get_user_info_from_token(token: str) -> Optional[dict]:
     """
-    从 JWT 令牌中解析用户信息，不抛异常。
-    用于无需严格依赖注入的场景（如代理处理器），失败时返回 None。
+    解析单个 JWT 为用户信息 dict，校验签名与密码版本；无效/应用令牌返回 None。
     """
-    auth_header = request.headers.get("Authorization", "")
-    if not auth_header.startswith("Bearer "):
-        return None
     try:
-        token = auth_header.replace("Bearer ", "")
         payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+        if payload.get("typ") == APP_TOKEN_TYP:
+            return None  # 应用代理令牌不视为平台身份
         user_id = int(payload.get("sub", 0))
         # 校验密码版本，确保改密后的旧令牌不再被认可
         from app.database import SessionLocal
@@ -244,11 +252,50 @@ def get_current_user_no_error(request: Request) -> Optional[dict]:
             "id": user_id,
             "username": payload.get("username", "unknown"),
             "role": payload.get("role", "user"),
+            "password_version": user.password_version or 1,
         }
     except JWTError:
         return None
     except Exception:
         return None
+
+
+def get_current_user_no_error(request: Request) -> Optional[dict]:
+    """
+    从请求的 JWT 令牌中解析用户信息，不抛异常。
+    用于无需严格依赖注入的场景（如代理处理器），失败时返回 None。
+    """
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        return None
+    return get_user_info_from_token(auth_header[len("Bearer "):])
+
+
+def create_app_access_token(
+    user_info: dict,
+    app_id: str,
+    expires_delta: Optional[timedelta] = None,
+) -> str:
+    """
+    为微应用代理签发短期受限令牌：
+    - 有效期默认 5 分钟，过期即失效；
+    - 携带 app_id 限定目标应用；
+    - 携带 sub / username / role，供微应用判断普通/管理权限；
+    - typ=microapp，平台鉴权会拒绝该令牌（不可用于冒充用户调用平台 API）。
+    """
+    to_encode = {
+        "sub": str(user_info.get("id", 0)),
+        "username": user_info.get("username", "unknown"),
+        "role": user_info.get("role", "user"),
+        "pwdv": user_info.get("password_version", 1) or 1,
+        "typ": APP_TOKEN_TYP,
+        "app_id": app_id,
+    }
+    expire = datetime.now(timezone.utc) + (
+        expires_delta or timedelta(seconds=APP_TOKEN_TTL_SECONDS)
+    )
+    to_encode["exp"] = expire
+    return jwt.encode(to_encode, settings.secret_key, algorithm="HS256")
 
 
 def get_client_ip(request: Request) -> str:
