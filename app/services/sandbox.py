@@ -413,6 +413,7 @@ class MicroAppSandbox:
         self._stop_event = threading.Event()
         self._cgroup_path = ""
         self._run_cmd: list = []
+        self._seccomp_file = ""
         # 日志文件句柄（复用，避免每行 open/close）
         self._log_lock = threading.Lock()
         self._log_fp = None
@@ -752,6 +753,7 @@ class MicroAppSandbox:
             seccomp_file = write_seccomp_filter_file()
             if not seccomp_file:
                 logger.warning("seccomp 过滤未启用（非 x86_64 或生成失败）")
+        self._seccomp_file = seccomp_file
 
         if sandbox_mode == "bwrap":
             cmd = build_bwrap_command(
@@ -904,6 +906,7 @@ class MicroAppSandbox:
         # cgroup 兜底终止整棵子进程树（独立用户模式下必需）
         self._kill_cgroup()
         self._cleanup_cgroup()
+        self._cleanup_seccomp_file()
         with self._log_lock:
             self._close_log_file()
         self.app.pid = -1
@@ -934,6 +937,16 @@ class MicroAppSandbox:
         except OSError:
             pass
         self._cgroup_path = ""
+
+    def _cleanup_seccomp_file(self):
+        """清理 seccomp 过滤器临时文件（进程已退出后调用，避免删除过早）"""
+        if not self._seccomp_file:
+            return
+        try:
+            os.remove(self._seccomp_file)
+        except OSError:
+            pass
+        self._seccomp_file = ""
 
     def get_status(self) -> dict:
         """获取应用运行状态"""
@@ -1002,6 +1015,7 @@ class MicroAppSandbox:
         # 清理 cgroup（进程已退出，目录可移除）
         self._kill_cgroup()
         self._cleanup_cgroup()
+        self._cleanup_seccomp_file()
 
         # 使用独立数据库会话更新状态（当前会话可能属于其他线程）
         try:
@@ -1183,6 +1197,7 @@ def run_app_in_sandbox(app: MicroApp, db: Session) -> int:
             try:
                 sandbox._kill_cgroup()
                 sandbox._cleanup_cgroup()
+                sandbox._cleanup_seccomp_file()
             except Exception:
                 pass
         raise

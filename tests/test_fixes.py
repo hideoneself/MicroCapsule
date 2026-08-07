@@ -226,6 +226,17 @@ class TestHealthcheck(unittest.TestCase):
         self.assertGreater(port, 0)
 
 
+class TestRateLimit(unittest.TestCase):
+    def test_block_and_reset(self):
+        from app.services.auth import rate_limit_allowed, rate_limit_record
+        key = f"ratelimit-{os.getpid()}-{time.time()}"
+        for _ in range(5):
+            rate_limit_record(key)
+        self.assertFalse(rate_limit_allowed(key))
+        rate_limit_record(key, reset=True)
+        self.assertTrue(rate_limit_allowed(key))
+
+
 class TestArchiveSafety(unittest.TestCase):
     def test_safe_archive_name(self):
         self.assertEqual(safe_archive_name("app/main.py"), "app/main.py")

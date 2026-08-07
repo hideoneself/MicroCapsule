@@ -409,6 +409,14 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..
 MAX_UPGRADE_UPLOAD_SIZE = 200 * 1024 * 1024  # 200MB
 
 
+def _safe_mtime(path: str) -> float:
+    """读取文件修改时间，文件被并发删除时回退 0（避免 500）"""
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0
+
+
 def _create_project_snapshot(version: str) -> dict:
     """创建项目目录的完整 tar.gz 快照（排除 data/、缓存等目录）"""
     import tarfile
@@ -449,7 +457,7 @@ def list_rollback_versions(
     snapshots = []
     # 按文件修改时间倒序（最新创建的排最前）
     snapshot_files = glob.glob(os.path.join(UPGRADE_DIR, "snapshot_*.tar.gz"))
-    snapshot_files.sort(key=os.path.getmtime, reverse=True)
+    snapshot_files.sort(key=_safe_mtime, reverse=True)
     for fp in snapshot_files:
         basename = os.path.basename(fp)
         parts = basename.replace('.tar.gz', '').split('_')
@@ -678,6 +686,8 @@ async def upload_upgrade(
         if original_filename.endswith(".zip"):
             with zipfile.ZipFile(file_path, 'r') as zf:
                 safe_names = list(filter_zip_names(zf.namelist()))
+                if "app/main.py" not in {n.lstrip("./") for n in safe_names}:
+                    raise ValueError("升级包缺少 app/main.py，已取消应用")
                 for name in safe_names:
                     target_path = os.path.normpath(os.path.join(PROJECT_ROOT, name))
                     if os.path.isfile(target_path):
@@ -689,6 +699,8 @@ async def upload_upgrade(
             mode = 'r:gz' if original_filename.endswith(('.tar.gz', '.tgz')) else 'r'
             with tarfile.open(file_path, mode) as tf:
                 safe_members = list(filter_tar_members(tf.getmembers()))
+                if "app/main.py" not in {m.name.lstrip("./") for m in safe_members}:
+                    raise ValueError("升级包缺少 app/main.py，已取消应用")
                 for member in safe_members:
                     target_path = os.path.normpath(os.path.join(PROJECT_ROOT, member.name))
                     if os.path.isfile(target_path):

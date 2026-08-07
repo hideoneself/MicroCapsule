@@ -36,6 +36,7 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,32}$")
 # 简单的内存限流（单进程有效；多 worker 部署请改用 Redis 等共享存储）
 _rate_limits: dict = {}
 _rate_lock = threading.Lock()
+_rate_last_prune = 0.0
 RATE_LIMIT_MAX_ATTEMPTS = 5
 RATE_LIMIT_WINDOW_SECONDS = 300
 
@@ -59,6 +60,7 @@ def validate_password(password: str) -> Optional[str]:
 def rate_limit_allowed(key: str) -> bool:
     """检查 key 是否超过失败次数限制（未超过/已过窗口返回 True）"""
     with _rate_lock:
+        _prune_rate_limits()
         now = time.time()
         count, start = _rate_limits.get(key, (0, now))
         if now - start > RATE_LIMIT_WINDOW_SECONDS:
@@ -69,6 +71,7 @@ def rate_limit_allowed(key: str) -> bool:
 def rate_limit_record(key: str, reset: bool = False) -> None:
     """记录一次失败尝试；reset=True 时清空该 key 的计数"""
     with _rate_lock:
+        _prune_rate_limits()
         now = time.time()
         if reset:
             _rate_limits.pop(key, None)
@@ -77,6 +80,21 @@ def rate_limit_record(key: str, reset: bool = False) -> None:
         if now - start > RATE_LIMIT_WINDOW_SECONDS:
             count, start = 0, now
         _rate_limits[key] = (count + 1, start)
+
+
+def _prune_rate_limits() -> None:
+    """每小时清理一次已过窗口的限流记录，避免字典无限增长（需持有 _rate_lock）"""
+    global _rate_last_prune
+    now = time.time()
+    if now - _rate_last_prune < 3600:
+        return
+    expired = [
+        k for k, (count, start) in _rate_limits.items()
+        if now - start > RATE_LIMIT_WINDOW_SECONDS
+    ]
+    for k in expired:
+        _rate_limits.pop(k, None)
+    _rate_last_prune = now
 
 # 权限矩阵
 PERMISSIONS = {

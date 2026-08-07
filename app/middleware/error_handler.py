@@ -52,7 +52,12 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         if request.method not in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"):
             from starlette.responses import Response
             return Response(status_code=405, content=b"")
-        return await call_next(request)
+        response = await call_next(request)
+        # 安全响应头（不影响前端内联脚本，只加强纵深）
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        return response
 
 
 class RequestLogMiddleware(BaseHTTPMiddleware):

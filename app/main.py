@@ -505,7 +505,7 @@ async def proxy_micro_app(app_id: str, path: str, request: Request):
                 status_code=resp.status_code,
                 headers=safe_headers,
             )
-            if raw_token:
+            if raw_token and user_info:
                 resp_obj.set_cookie(
                     key="microcapsule_token",
                     value=raw_token,
@@ -520,7 +520,7 @@ async def proxy_micro_app(app_id: str, path: str, request: Request):
             status_code=resp.status_code,
             headers=safe_headers,
         )
-        if raw_token:
+        if raw_token and user_info:
             resp_obj.set_cookie(
                 key="microcapsule_token",
                 value=raw_token,

@@ -267,11 +267,29 @@ async def upload_app(
         try:
             old_sandbox = MicroAppSandbox(existing, db)
             old_sandbox.stop()
-        except Exception:
+        except Exception as e:
             db.rollback()
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise HTTPException(
+                status_code=500,
+                detail=f"停止旧应用进程失败，已取消替换: {e}",
+            )
+
+    # 先把旧目录改名备份（原子操作），新目录就位失败时回滚
+    backup_old = None
     if os.path.exists(app_dir_final):
-        shutil.rmtree(app_dir_final)
-    shutil.move(tmp_dir, app_dir_final)
+        backup_old = f"{app_dir_final}.old{uuid.uuid4().hex[:8]}"
+        shutil.move(app_dir_final, backup_old)
+    try:
+        shutil.move(tmp_dir, app_dir_final)
+    except Exception as e:
+        shutil.rmtree(app_dir_final, ignore_errors=True)
+        if backup_old and os.path.exists(backup_old):
+            shutil.move(backup_old, app_dir_final)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise HTTPException(status_code=500, detail=f"替换应用目录失败: {e}")
+    if backup_old:
+        shutil.rmtree(backup_old, ignore_errors=True)
 
     if existing:
         existing.name = app_name
