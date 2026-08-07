@@ -164,7 +164,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import jose  # noqa: E402 (桩模块)
 from fastapi import HTTPException  # noqa: E402 (桩模块)
 
-from app.api.common import clamp_page, safe_archive_name, is_within  # noqa: E402
+from app.api.common import (  # noqa: E402
+    clamp_page,
+    safe_archive_name,
+    is_within,
+    strip_internal_cookie,
+)
 from app.services.scheduler import _field_matches, _match_cron  # noqa: E402
 from app.services.auth import (  # noqa: E402
     validate_password,
@@ -196,6 +201,29 @@ class TestClampPage(unittest.TestCase):
         self.assertEqual(clamp_page(1, 9999), (1, 100))
         self.assertEqual(clamp_page("abc", "xyz"), (1, 20))
         self.assertEqual(clamp_page(2, 50), (2, 50))
+
+
+class TestCookieFilter(unittest.TestCase):
+    def test_strip_internal_cookie(self):
+        self.assertEqual(
+            strip_internal_cookie("microcapsule_token=abc; session=xyz; other=1"),
+            "session=xyz; other=1",
+        )
+        self.assertEqual(strip_internal_cookie("microcapsule_token=abc"), "")
+        self.assertEqual(strip_internal_cookie("MICROCAPSULE_TOKEN=x; a=1"), "a=1")
+        self.assertEqual(
+            strip_internal_cookie("a=1; microcapsule_token=z; b=2"), "a=1; b=2"
+        )
+        self.assertEqual(strip_internal_cookie(""), "")
+        self.assertEqual(strip_internal_cookie("app_cookie=1"), "app_cookie=1")
+
+
+class TestHealthcheck(unittest.TestCase):
+    def test_detect_port(self):
+        from tools.healthcheck import detect_port
+        port = detect_port()
+        self.assertIsInstance(port, int)
+        self.assertGreater(port, 0)
 
 
 class TestArchiveSafety(unittest.TestCase):

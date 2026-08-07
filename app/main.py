@@ -366,6 +366,7 @@ async def proxy_micro_app(app_id: str, path: str, request: Request):
         create_app_access_token,
         get_client_ip,
     )
+    from app.api.common import strip_internal_cookie
     import requests
 
     # 验证登录：支持 Authorization 头 或 URL 查询参数 ?token=xxx
@@ -424,6 +425,13 @@ async def proxy_micro_app(app_id: str, path: str, request: Request):
             k: v for k, v in request.headers.items()
             if k.lower() not in ("host", "content-length", "connection")
         }
+        # 剔除平台内部 cookie：microcapsule_token 是用户平台令牌，
+        # 不允许透传给微应用（应用自己的 cookie 保留）。
+        filtered_cookie = strip_internal_cookie(request.headers.get("cookie", ""))
+        if filtered_cookie:
+            headers["Cookie"] = filtered_cookie
+        else:
+            headers.pop("Cookie", None)
         if user_info:
             # 换发短期受限应用令牌（5 分钟、限定本应用、含用户身份与角色），
             # 不向微应用透传平台 JWT，防止应用冒充用户调用平台 API。
