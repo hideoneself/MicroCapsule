@@ -1084,6 +1084,7 @@
            DOM.uploadStatus.textContent = `上传成功: ${res.app?.name || res.message}`;
             DOM.uploadCancelBtn.classList.add("hidden");
            toast("应用上传成功", "success");
+            window._uploadPage = 1; // 新记录在最前，回到第一页展示
             loadUploadHistory(window._uploadFilter || "");
            uploadFile = null;
            resetFileInput();
@@ -1236,37 +1237,68 @@
 
     // ============================================================
     //  上传记录
+    const UPLOAD_PAGE_SIZE = 10;
+
     async function loadUploadHistory(search) {
+        search = search || "";
+        if (search !== window._uploadFilter) {
+            window._uploadPage = 1; // 搜索条件变化时回到第一页
+        }
+        window._uploadFilter = search;
+        const page = window._uploadPage || 1;
         try {
-            var url = "/apps/upload/history?page=1&page_size=20";
+            const url = "/apps/upload/history?page=" + page + "&page_size=" + UPLOAD_PAGE_SIZE;
             if (search) url += "&app_id=" + encodeURIComponent(search);
-            window._uploadFilter = search || "";
-            var res = await api("GET", url);
-            var html = "";
+            const res = await api("GET", url);
+            let html = "";
             if (!res.items || res.items.length === 0) {
                 html = '<p style="color:var(--text-muted);font-size:13px;padding:8px 0;">暂无上传记录</p>';
             } else {
-                html = '<table class="data-table"><thead><tr><th>应用ID</th><th>版本</th><th>文件名</th><th>大小</th><th>时间</th><th>状态</th></tr></thead><tbody>';
+                html = '<table class="data-table"><thead><tr><th class="upload-app-id">应用ID</th><th>版本</th><th>文件名</th><th>大小</th><th class="upload-time">时间</th><th>状态</th></tr></thead><tbody>';
                 res.items.forEach(function(r) {
-                    var statusCls = r.status === "success" ? "badge-running" : "badge-error";
-                    var statusLabel = r.status === "success" ? "成功" : (r.status === "failed" ? "失败" : r.status);
-                    var fileSize = r.file_size ? (r.file_size > 1024*1024 ? (r.file_size/1024/1024).toFixed(1)+"MB" : (r.file_size/1024).toFixed(1)+"KB") : "-";
+                    const statusCls = r.status === "success" ? "badge-running" : "badge-error";
+                    const statusLabel = r.status === "success" ? "成功" : (r.status === "failed" ? "失败" : r.status);
+                    const fileSize = r.file_size ? (r.file_size > 1024*1024 ? (r.file_size/1024/1024).toFixed(1)+"MB" : (r.file_size/1024).toFixed(1)+"KB") : "-";
                     html += "<tr>"
-                        + "<td><code>" + escapeHtml(r.app_id) + "</code></td>"
+                        + "<td class=\"upload-app-id\"><code>" + escapeHtml(r.app_id) + "</code></td>"
                         + "<td>" + escapeHtml(r.version) + "</td>"
                         + "<td style='max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'>" + escapeHtml(r.file_name || "-") + "</td>"
                         + "<td>" + fileSize + "</td>"
-                        + "<td>" + formatTime(r.created_at) + "</td>"
+                        + "<td class=\"upload-time\">" + formatTime(r.created_at) + "</td>"
                         + "<td><span class='badge " + statusCls + "'>" + statusLabel + "</span></td>"
                         + "</tr>";
                 });
                 html += "</tbody></table>";
             }
             document.getElementById("upload-history-list").innerHTML = html;
+            renderUploadPagination(res.total, page);
         } catch (err) {
             document.getElementById("upload-history-list").innerHTML = '<p style="color:var(--text-muted);font-size:13px;padding:8px 0;">加载上传记录失败: ' + escapeHtml(err.message) + '</p>';
+            const pag = document.getElementById("upload-history-pagination");
+            if (pag) pag.innerHTML = "";
         }
     }
+
+    function renderUploadPagination(total, currentPage) {
+        const pag = document.getElementById("upload-history-pagination");
+        if (!pag) return;
+        const totalPages = Math.max(1, Math.ceil((total || 0) / UPLOAD_PAGE_SIZE));
+        if (totalPages <= 1) {
+            pag.innerHTML = "";
+            return;
+        }
+        pag.innerHTML =
+            '<div class="upload-pagination-inner">'
+            + '<span class="pagination-info">共 ' + (total || 0) + ' 条，第 ' + currentPage + ' / ' + totalPages + ' 页</span>'
+            + '<button class="btn btn-sm" ' + (currentPage <= 1 ? 'disabled' : '') + ' onclick="uploadHistoryPage(' + (currentPage - 1) + ')">上一页</button>'
+            + '<button class="btn btn-sm" ' + (currentPage >= totalPages ? 'disabled' : '') + ' onclick="uploadHistoryPage(' + (currentPage + 1) + ')">下一页</button>'
+            + '</div>';
+    }
+
+    window.uploadHistoryPage = function(page) {
+        window._uploadPage = page;
+        loadUploadHistory(window._uploadFilter || "");
+    };
 
 // ============================================================
     //  定时任务
