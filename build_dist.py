@@ -25,9 +25,11 @@ def build_tarball():
 
     exclude_top = {
         "data", "logs", "uploads",
-        "__pycache__", ".pytest_cache", "dist", "build", "tests",
+        "__pycache__", ".pytest_cache", "dist", "build", "tests", ".git",
         # config.ini 是机器本地文件（含首次启动生成的 secret_key），不得随包分发
         "config.ini",
+        # Docker 部署文件已从项目移除，不再随部署包分发
+        "Dockerfile", "docker-compose.yml", ".dockerignore",
     }
     exclude_dirs = {
         "venv", "__pycache__", ".pytest_cache", ".git",
