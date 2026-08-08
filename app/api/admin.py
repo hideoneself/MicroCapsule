@@ -19,7 +19,13 @@ from app.services.auth import (
     validate_username,
 )
 from app.models.upgrade import PlatformUpgrade
-from app.api.common import clamp_page, is_within, filter_tar_members, filter_zip_names
+from app.api.common import (
+    clamp_page,
+    is_within,
+    filter_tar_members,
+    filter_zip_names,
+    walk_project_entries,
+)
 import zipfile, tarfile, shutil, datetime
 import logging
 
@@ -418,28 +424,35 @@ def _safe_mtime(path: str) -> float:
 
 
 def _create_project_snapshot(version: str) -> dict:
-    """创建项目目录的完整 tar.gz 快照（排除 data/、缓存等目录）"""
+    """
+    创建项目代码的 tar.gz 快照（仅平台代码，排除运行时数据与构建产物）。
+
+    快照用于升级回滚，只应包含平台代码；apps/（微应用含 venv）、uploads/、
+    logs/、data/ 等运行时数据若被打进快照，既拖慢升级速度，也可能被回滚覆盖。
+    """
     import tarfile
     timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
     filename = f"snapshot_{version}_{timestamp}.tar.gz"
     filepath = os.path.join(UPGRADE_DIR, filename)
     os.makedirs(UPGRADE_DIR, exist_ok=True)
 
-    exclusions = {
-        'data', '__pycache__', 'venv', '.venv', '.git', '.agents',
-        '.codex', 'wheels', 'node_modules', 'centos-rpms', 'python-src',
-        # config.ini 含机器本地的 secret_key，快照/回滚均不涉及
-        'config.ini',
+    skip_names = {
+        # 缓存/版本库/构建产物
+        '__pycache__', 'venv', '.venv', '.git', '.agents', '.codex',
+        'wheels', 'node_modules', 'centos-rpms', 'python-src',
+        '.pytest_cache', '.idea', '.vscode', 'tests',
+        # 运行时数据（不属于平台代码，快照/回滚均不应涉及）
+        'data', 'apps', 'uploads', 'logs', 'runtime-debs', 'backups',
+        # 机器本地/重型文件
+        'config.ini', 'python310_prebuilt.tar.gz', 'platform_dist.tar.gz',
     }
 
     with tarfile.open(filepath, 'w:gz') as tar:
-        for item in sorted(os.listdir(PROJECT_ROOT)):
-            if item in exclusions:
-                continue
-            if item.startswith('.') or item.endswith(('.pyc', '.pyo')):
-                continue
-            full_path = os.path.join(PROJECT_ROOT, item)
-            tar.add(full_path, arcname=item)
+        for arc, path in walk_project_entries(PROJECT_ROOT, skip_names):
+            if os.path.isdir(path):
+                tar.add(path, arcname=arc, recursive=False)
+            else:
+                tar.add(path, arcname=arc)
 
     size_kb = round(os.path.getsize(filepath) / 1024, 1)
     logger.info(f"项目快照已创建: {filename} ({size_kb} KB)")

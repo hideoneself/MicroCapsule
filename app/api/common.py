@@ -74,3 +74,28 @@ def strip_internal_cookie(cookie_header: str) -> str:
         if not c.strip().lower().startswith(INTERNAL_COOKIE_PREFIX)
     ]
     return "; ".join(parts)
+
+
+def walk_project_entries(root_dir: str, skip_names: set, arcname: str = ""):
+    """
+    递归遍历项目目录，跳过缓存/运行时数据/隐藏文件/构建产物。
+
+    Returns:
+        [(arcname, 绝对路径), ...]，目录与文件都在其中（目录条目供非递归归档使用）。
+    """
+    out = []
+    try:
+        names = sorted(os.listdir(root_dir))
+    except OSError:
+        return out
+    for name in names:
+        if name in skip_names or name.startswith("."):
+            continue
+        full = os.path.join(root_dir, name)
+        entry_arc = f"{arcname}/{name}" if arcname else name
+        if os.path.isdir(full):
+            out.append((entry_arc, full))
+            out.extend(walk_project_entries(full, skip_names, entry_arc))
+        elif not name.endswith((".pyc", ".pyo")):
+            out.append((entry_arc, full))
+    return out

@@ -237,6 +237,45 @@ class TestRateLimit(unittest.TestCase):
         self.assertTrue(rate_limit_allowed(key))
 
 
+class TestSnapshotWalk(unittest.TestCase):
+    def test_walk_excludes_runtime_and_caches(self):
+        from app.api.common import walk_project_entries
+        root = tempfile.mkdtemp()
+        try:
+            os.makedirs(os.path.join(root, "app", "__pycache__"))
+            os.makedirs(os.path.join(root, "apps", "demo", "venv", "lib"))
+            os.makedirs(os.path.join(root, "logs"))
+            with open(os.path.join(root, "app", "main.py"), "w") as f:
+                f.write("x")
+            with open(os.path.join(root, "app", "__pycache__", "m.pyc"), "w") as f:
+                f.write("x")
+            with open(os.path.join(root, "apps", "demo", "main.py"), "w") as f:
+                f.write("x")
+            with open(os.path.join(root, "apps", "demo", "venv", "lib", "a.py"), "w") as f:
+                f.write("x")
+            with open(os.path.join(root, "logs", "platform.log"), "w") as f:
+                f.write("x")
+            with open(os.path.join(root, "config.ini"), "w") as f:
+                f.write("x")
+            with open(os.path.join(root, ".gitignore"), "w") as f:
+                f.write("x")
+            with open(os.path.join(root, "README.md"), "w") as f:
+                f.write("x")
+
+            skip = {"__pycache__", "venv", "apps", "logs", "data", "config.ini"}
+            arcs = {a for a, _ in walk_project_entries(root, skip)}
+            self.assertIn("app/main.py", arcs)
+            self.assertIn("README.md", arcs)
+            self.assertNotIn("apps/demo/main.py", arcs)
+            self.assertNotIn("apps/demo/venv/lib/a.py", arcs)
+            self.assertNotIn("logs/platform.log", arcs)
+            self.assertNotIn("config.ini", arcs)
+            self.assertNotIn("app/__pycache__/m.pyc", arcs)
+            self.assertNotIn(".gitignore", arcs)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
 class TestArchiveSafety(unittest.TestCase):
     def test_safe_archive_name(self):
         self.assertEqual(safe_archive_name("app/main.py"), "app/main.py")
