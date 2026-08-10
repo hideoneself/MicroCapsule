@@ -276,6 +276,19 @@ class TestSnapshotWalk(unittest.TestCase):
             shutil.rmtree(root, ignore_errors=True)
 
 
+class TestMemoryHelpers(unittest.TestCase):
+    def test_parse_proc_statm(self):
+        from app.api.admin import _parse_proc_statm
+        # 格式: size resident shared text lib data dt  (单位: 页)
+        self.assertEqual(
+            _parse_proc_statm("100 200 300 400 500 600 700"),
+            200 * os.sysconf("SC_PAGE_SIZE") // 1024,
+        )
+        self.assertEqual(_parse_proc_statm("garbage"), 0)
+        self.assertEqual(_parse_proc_statm(""), 0)
+        self.assertEqual(_parse_proc_statm("100"), 0)  # 字段不足
+
+
 class TestArchiveSafety(unittest.TestCase):
     def test_safe_archive_name(self):
         self.assertEqual(safe_archive_name("app/main.py"), "app/main.py")

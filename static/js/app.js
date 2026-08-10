@@ -391,6 +391,12 @@
 
         state.currentPage = page;
 
+        // 离开内存统计页时停止自动刷新
+        if (memoryRefreshTimer && page !== "admin-memory") {
+            clearInterval(memoryRefreshTimer);
+            memoryRefreshTimer = null;
+        }
+
         switch (page) {
             case "dashboard":
                 loadDashboard();
@@ -424,6 +430,10 @@
                 break;
             case "admin-logs":
                 loadPlatformLogs();
+                break;
+            case "admin-memory":
+                loadMemoryStats();
+                startMemoryAutoRefresh();
                 break;
         }
     }
@@ -1710,6 +1720,80 @@ function formatTime(iso) {
     }
 
     // ============================================================
+    //  内存统计
+    // ============================================================
+    var memoryRefreshTimer = null;
+
+    function startMemoryAutoRefresh() {
+        if (memoryRefreshTimer) clearInterval(memoryRefreshTimer);
+        memoryRefreshTimer = setInterval(function() {
+            if (state.currentPage === "admin-memory") loadMemoryStats();
+        }, 10000);
+    }
+
+    async function loadMemoryStats() {
+        try {
+            const res = await api("GET", "/admin/memory-stats");
+            renderMemoryStats(res);
+        } catch (err) {
+            const el = document.getElementById("memory-stats-content");
+            if (el) el.innerHTML = '<p style="color:var(--red-400);">加载失败: ' + escapeHtml(err.message) + '</p>';
+        }
+    }
+
+    function fmtMemMB(mb) {
+        if (!mb || mb <= 0) return "-";
+        if (mb >= 1024) return (mb / 1024).toFixed(2) + " GB";
+        return mb + " MB";
+    }
+
+    function renderMemoryStats(res) {
+        const el = document.getElementById("memory-stats-content");
+        if (!el) return;
+        const sys = res.system || {};
+        const plat = res.platform || {};
+        const usedRatio = sys.total_mb > 0 ? sys.used_mb / sys.total_mb : 0;
+
+        let html = '<div class="memory-cards">';
+        html += memoryCardHtml("系统总内存", fmtMemMB(sys.total_mb), "var(--text-primary)");
+        html += memoryCardHtml("系统已用", fmtMemMB(sys.used_mb), usedRatio > 0.9 ? "var(--red-400)" : "var(--text-primary)");
+        html += memoryCardHtml("系统可用", fmtMemMB(sys.available_mb), "var(--green-400)");
+        html += memoryCardHtml("平台进程", fmtMemMB(plat.rss_mb), "var(--text-primary)");
+        html += '</div>';
+
+        const apps = res.apps || [];
+        if (apps.length === 0) {
+            html += '<p style="color:var(--text-muted);margin-top:16px;">暂无微应用</p>';
+        } else {
+            const statusLabels = { running: "运行中", stopped: "已停止", error: "异常" };
+            const statusCls = { running: "badge-running", stopped: "badge-stopped", error: "badge-error" };
+            html += '<table class="data-table" style="margin-top:16px;"><thead><tr>'
+                + '<th>应用</th><th>状态</th><th>PID</th><th>端口</th><th>当前内存</th><th>内存上限</th><th>占用率</th>'
+                + '</tr></thead><tbody>';
+            apps.forEach(function(a) {
+                const pct = Math.min(100, a.usage_pct || 0);
+                const pctColor = pct >= 90 ? "var(--red-400)" : (pct >= 70 ? "var(--yellow-400)" : "var(--green-400)");
+                html += "<tr>"
+                    + "<td><code>" + escapeHtml(a.app_id) + "</code><div style='font-size:12px;color:var(--text-muted);'>" + escapeHtml(a.name) + "</div></td>"
+                    + "<td><span class='badge " + (statusCls[a.status] || "badge-stopped") + "'>" + (statusLabels[a.status] || a.status) + "</span></td>"
+                    + "<td>" + (a.pid > 0 ? a.pid : "-") + "</td>"
+                    + "<td>" + (a.port > 0 ? a.port : "-") + "</td>"
+                    + "<td>" + fmtMemMB(a.rss_mb) + "</td>"
+                    + "<td>" + fmtMemMB(a.max_memory_mb) + "</td>"
+                    + "<td><div style='display:flex;align-items:center;gap:8px;min-width:120px;'><div style='flex:1;height:6px;background:var(--navy-800);border-radius:3px;'><div style='width:" + pct + "%;height:100%;background:" + pctColor + ";border-radius:3px;'></div></div><span style='font-size:12px;color:" + pctColor + ";width:44px;text-align:right;'>" + pct + "%</span></div></td>"
+                    + "</tr>";
+            });
+            html += "</tbody></table>";
+        }
+        el.innerHTML = html;
+    }
+
+    function memoryCardHtml(label, value, color) {
+        return '<div class="memory-card"><div class="memory-card-label">' + escapeHtml(label) + '</div>'
+            + '<div class="memory-card-value" style="color:' + color + ';">' + escapeHtml(value) + '</div></div>';
+    }
+
+    // ============================================================
     //  事件绑定
     // ============================================================
 
@@ -1721,6 +1805,10 @@ function formatTime(iso) {
             if (page) navigate(page);
         });
     });
+
+    // 内存统计手动刷新
+    var btnMemory = document.getElementById("btn-refresh-memory");
+    if (btnMemory) btnMemory.addEventListener("click", loadMemoryStats);
 
     // 系统管理分组展开/收起（无箭头，点击父项切换）
     var adminGroup = document.getElementById("nav-admin-group");

@@ -367,6 +367,57 @@ def get_system_stats(
     }
 
 
+@router.get("/memory-stats")
+def get_memory_stats(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    """内存统计：系统 / 平台 / 各微应用 RSS 与上限（仅管理员）"""
+    from app.models.app import MicroApp
+
+    # 系统内存（/proc/meminfo，KB → MB）
+    system = {"total_mb": 0, "available_mb": 0, "used_mb": 0}
+    try:
+        with open("/proc/meminfo", "r") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    system["total_mb"] = int(line.split()[1]) // 1024
+                elif line.startswith("MemAvailable:"):
+                    system["available_mb"] = int(line.split()[1]) // 1024
+        system["used_mb"] = system["total_mb"] - system["available_mb"]
+    except OSError:
+        pass
+
+    # 平台自身进程
+    platform_rss_mb = _proc_rss_kb(os.getpid()) // 1024
+
+    apps = []
+    for app in db.query(MicroApp).order_by(MicroApp.created_at.desc()).all():
+        rss_kb = _cgroup_memory_current_kb(app.app_id)
+        if rss_kb <= 0:
+            rss_kb = _proc_rss_kb(app.pid)
+        rss_mb = rss_kb // 1024
+        max_mb = app.max_memory_mb or 0
+        apps.append({
+            "app_id": app.app_id,
+            "name": app.name,
+            "status": app.status,
+            "pid": app.pid,
+            "port": app.port,
+            "rss_mb": rss_mb,
+            "max_memory_mb": max_mb,
+            "usage_pct": round(rss_mb / max_mb * 100, 1) if max_mb > 0 and rss_mb > 0 else 0,
+            "cpu_time_s": app.max_cpu_time_s or 0,
+        })
+
+    return {
+        "system": system,
+        "platform": {"rss_mb": platform_rss_mb},
+        "apps": apps,
+    }
+
+
 @router.get("/audit-logs")
 def get_audit_logs(
     lines: int = 200,
@@ -420,6 +471,51 @@ def _safe_mtime(path: str) -> float:
     try:
         return os.path.getmtime(path)
     except OSError:
+        return 0
+
+
+def _parse_proc_statm(content: str) -> int:
+    """解析 /proc/<pid>/statm 文本，返回 RSS KB；格式异常返回 0"""
+    try:
+        parts = content.split()
+        if len(parts) < 2:
+            return 0
+        resident_pages = int(parts[1])
+        return resident_pages * os.sysconf("SC_PAGE_SIZE") // 1024
+    except (ValueError, OSError):
+        return 0
+
+
+def _proc_rss_kb(pid: int) -> int:
+    """读取进程 RSS（KB）；进程不存在/无权限返回 0"""
+    if pid <= 0:
+        return 0
+    try:
+        with open(f"/proc/{pid}/statm", "r") as f:
+            return _parse_proc_statm(f.read())
+    except OSError:
+        return 0
+
+
+def _cgroup_memory_current_kb(app_id: str) -> int:
+    """
+    读取应用 cgroup v2 的 memory.current（KB），包含整棵子进程树内存；
+    cgroup v1 / 未启用 Delegate 时返回 0（调用方回退到 /proc/<pid>/statm）。
+    """
+    try:
+        with open("/proc/self/cgroup", "r") as f:
+            rel = None
+            for line in f:
+                line = line.strip()
+                if line.startswith("0::"):
+                    rel = line[3:]
+                    break
+        if not rel:
+            return 0
+        path = f"/sys/fs/cgroup/{rel.lstrip('/')}/apps/{app_id}/memory.current"
+        with open(path, "r") as f:
+            return int(f.read().strip()) // 1024
+    except (OSError, ValueError):
         return 0
 
 
