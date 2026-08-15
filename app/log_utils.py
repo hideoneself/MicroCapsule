@@ -29,6 +29,32 @@ def get_audit_log_path(logs_dir: str) -> str:
     return os.path.join(logs_dir, f"audit.{today_str()}.log")
 
 
+def tail_file_lines(path: str, max_lines: int, chunk_size: int = 8192) -> list:
+    """
+    从文件末尾高效读取至多 max_lines 行，避免整文件载入内存。
+
+    按块从文件尾部向前读取，直到累计换行数超过 max_lines，再返回
+    原始顺序的最后 max_lines 行。文件不存在/不可读时返回空列表。
+    """
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            remaining = f.tell()
+            blocks = []
+            newline_count = 0
+            while remaining > 0 and newline_count <= max_lines:
+                to_read = min(chunk_size, remaining)
+                remaining -= to_read
+                f.seek(remaining)
+                chunk = f.read(to_read)
+                blocks.append(chunk)
+                newline_count += chunk.count(b"\n")
+            data = b"".join(reversed(blocks))
+        return data.decode("utf-8", errors="replace").splitlines()[-max_lines:]
+    except (IOError, OSError):
+        return []
+
+
 _audit_logger: Optional[logging.Logger] = None
 
 

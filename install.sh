@@ -85,6 +85,11 @@ if [ -d "${INSTALL_DIR}/backend" ] && [ ! -f "${INSTALL_DIR}/requirements.txt" ]
     cp -rf ${INSTALL_DIR}/backend/* ${INSTALL_DIR}/ 2>/dev/null || true
     cp -rf ${INSTALL_DIR}/backend/.* ${INSTALL_DIR}/ 2>/dev/null || true
 fi
+# 确保 config.ini 存在（模板不含密钥，首次启动自动生成随机 secret_key）
+if [ ! -f "${INSTALL_DIR}/config.ini" ] && [ -f "${INSTALL_DIR}/config.ini.example" ]; then
+    cp ${INSTALL_DIR}/config.ini.example ${INSTALL_DIR}/config.ini
+    log_info "已从模板生成 config.ini"
+fi
 # ---- 3. 创建必要目录 ----
 log_step "创建数据目录..."
 mkdir -p ${INSTALL_DIR}/data ${INSTALL_DIR}/apps ${INSTALL_DIR}/uploads ${INSTALL_DIR}/logs
@@ -201,7 +206,9 @@ User=${PLATFORM_USER}
 Group=${PLATFORM_GROUP}
 WorkingDirectory=${INSTALL_DIR}
 ExecStart=${PYTHON_BIN} -m uvicorn app.main:app --host 0.0.0.0 --port 8080
-Restart=on-failure
+# Restart=always：SIGTERM 等"干净退出"也会被拉起，
+# 保证管理员重启接口的兜底与崩溃自动恢复都生效；显式 systemctl stop 不受影响。
+Restart=always
 RestartSec=5
 # 启动后等待 /healthz 就绪（失败将标记单元为 failed，便于及时发现异常）
 ExecStartPost=${PYTHON_BIN} ${INSTALL_DIR}/tools/healthcheck.py
@@ -224,8 +231,11 @@ chmod -R 770 ${INSTALL_DIR}/data ${INSTALL_DIR}/apps ${INSTALL_DIR}/uploads ${IN
 # 微应用子进程需要可执行 venv 中的 python
 find ${INSTALL_DIR}/apps -type d -name venv -exec chmod -R 770 {} \; 2>/dev/null || true
 if [ "${ENABLE_APP_USER_ISOLATION:-0}" = "1" ]; then
-    # 沙箱用户需能穿越 INSTALL_DIR 到达 apps/（其余目录保持 770 且属组 micro，沙箱用户不可读）
+    # 沙箱用户需能穿越 INSTALL_DIR 与 apps/ 到达应用目录（apps/ 属组 micro 且默认 770，
+    # microapps 不属于 micro 组，必须额外给 apps/ 加“其他用户可执行(穿越)”权限，
+    # 否则以绝对路径执行 venv/bin/python 时会 EACCES）
     chmod 711 ${INSTALL_DIR}
+    chmod 711 ${INSTALL_DIR}/apps
     chmod 600 ${INSTALL_DIR}/config.ini
     # 写入 sandbox_user 配置（若尚未写入）
     if ! grep -q "^sandbox_user" ${INSTALL_DIR}/config.ini 2>/dev/null; then

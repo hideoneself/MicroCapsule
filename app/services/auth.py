@@ -317,10 +317,20 @@ def create_app_access_token(
 
 
 def get_client_ip(request: Request) -> str:
-    """获取客户端真实 IP（优先取 X-Forwarded-For）"""
-    forwarded = request.headers.get("X-Forwarded-For", "")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    """
+    获取客户端真实 IP。
+
+    仅当直连来源在 settings.trusted_proxies（逗号分隔，* 表示信任任意来源）中时
+    才信任 X-Forwarded-For；否则直接使用 TCP 对端地址。避免客户端伪造 XFF 绕过
+    登录/注册限流或污染审计日志来源 IP。
+    """
+    trusted = (settings.trusted_proxies or "").strip()
+    if trusted and request.client:
+        allowed = {h.strip() for h in trusted.split(",") if h.strip()}
+        if "*" in allowed or request.client.host in allowed:
+            forwarded = request.headers.get("X-Forwarded-For", "")
+            if forwarded:
+                return forwarded.split(",")[0].strip()
     if request.client:
         return request.client.host
     return "unknown"

@@ -36,8 +36,16 @@ def safe_archive_name(name: str):
 
 
 def filter_tar_members(members):
-    """过滤 tar 成员：跳过不安全路径与本地 config.ini"""
+    """
+    过滤 tar 成员：跳过不安全路径、本地 config.ini，以及符号链接/硬链接/特殊文件。
+
+    仅清洗成员名无法防止符号链接逃逸：恶意归档可用一个指向 PROJECT_ROOT 之外的
+    符号链接成员 + 后续写穿该链接的常规成员，把文件写到项目目录外。因此必须
+    在解压前剔除 symlink/hardlink/设备/FIFO 等特殊成员。
+    """
     for member in members:
+        if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+            continue
         safe = safe_archive_name(member.name)
         if safe is None:
             continue

@@ -35,6 +35,10 @@ def build_tarball():
         "venv", "__pycache__", ".pytest_cache", ".git",
         "env", ".venv", "node_modules",
     }
+    # 可选：Ubuntu 目标机可设置 DIST_SKIP_CENTOS=1 跳过 CentOS 专用产物，
+    # 显著减小 platform_dist.tar.gz 体积（centos-rpms/python310_prebuilt.tar.gz 体积较大）
+    if os.environ.get("DIST_SKIP_CENTOS") == "1":
+        exclude_top.update({"centos-rpms", "python-src", "python310_prebuilt.tar.gz"})
     exclude_file_suffixes = (".pyc", ".pyo", ".log")
     exclude_file_names = {
         "platform.db", "platform.db-wal", "platform.db-shm",

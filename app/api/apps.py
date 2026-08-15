@@ -59,6 +59,16 @@ class LogResponse(BaseModel):
     items: list
 
 
+class EnvUpdateRequest(BaseModel):
+    """微应用运行时 .env 更新请求"""
+    runtime_env: str = ""
+
+
+class ConfigUpdateRequest(BaseModel):
+    """微应用运行时配置更新请求"""
+    runtime_config: dict = {}
+
+
 # ---- 辅助函数 ----
 
 def _get_app_or_404(db: Session, app_id: str) -> MicroApp:
@@ -312,7 +322,7 @@ async def upload_app(
             description=app_description,
             owner_id=user.id,
             status="stopped",
-            storage_path=app_dir,
+            storage_path=app_dir_final,
             max_memory_mb=max_memory_mb,
             max_cpu_time_s=max_cpu_time_s,
             pid=-1,
@@ -356,9 +366,6 @@ def start_app(
 
     try:
         pid = run_app_in_sandbox(app, db)
-        sandbox = MicroAppSandbox(app, db)
-        sandbox._write_log("system", f"访问地址: http://<IP>:{app.port}")
-        sandbox._write_log("system", f"端口: {app.port}")
         return {"message": "应用已启动", "app_id": app_id, "pid": pid, "port": app.port}
     except SandboxError as e:
         raise HTTPException(status_code=500, detail=f"启动失败: {str(e)}")
@@ -437,40 +444,35 @@ def get_app_logs(
     if user.role == "developer" and app.owner_id != user.id:
         raise HTTPException(status_code=403, detail="权限不足：只能查看自己应用的日志")
 
-    # 1) 优先从当日日志文件 {app_id}.YYYY-MM-DD.log 读取
-    from app.log_utils import get_app_log_path
+    # 1) 优先从当日日志文件 {app_id}.YYYY-MM-DD.log 读取（仅读取尾部，避免整文件载入）
+    from app.log_utils import get_app_log_path, tail_file_lines
     log_path = get_app_log_path(settings.logs_dir, app_id)
     items = []
-    try:
-        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()
-        for line in lines[-limit:]:
-            line = line.rstrip("\n\r")
-            if not line:
-                continue
-            # 行格式: [ISO_TIMESTAMP][log_type] message
-            log_type = "system"
-            message = line
-            created_at = ""
-            if line.startswith("["):
-                ts_end = line.find("]", 1)
-                if ts_end > 0:
-                    created_at = line[1:ts_end]
-                    rest = line[ts_end+1:]
-                    if rest.startswith("[") and "]" in rest:
-                        type_end = rest.find("]", 1)
-                        if type_end > 0:
-                            log_type = rest[1:type_end].lower()
-                            message = rest[type_end+1:].strip()
-                        else:
-                            message = rest
-            items.append({
-                "log_type": log_type,
-                "message": message,
-                "created_at": created_at,
-            })
-    except (IOError, OSError):
-        pass
+    for line in tail_file_lines(log_path, limit):
+        line = line.rstrip("\n\r")
+        if not line:
+            continue
+        # 行格式: [ISO_TIMESTAMP][log_type] message
+        log_type = "system"
+        message = line
+        created_at = ""
+        if line.startswith("["):
+            ts_end = line.find("]", 1)
+            if ts_end > 0:
+                created_at = line[1:ts_end]
+                rest = line[ts_end+1:]
+                if rest.startswith("[") and "]" in rest:
+                    type_end = rest.find("]", 1)
+                    if type_end > 0:
+                        log_type = rest[1:type_end].lower()
+                        message = rest[type_end+1:].strip()
+                    else:
+                        message = rest
+        items.append({
+            "log_type": log_type,
+            "message": message,
+            "created_at": created_at,
+        })
 
     # 2) 文件不存在时回退到数据库
     if not items:
@@ -508,14 +510,14 @@ def get_app_env(
 @router.put("/{app_id}/env")
 def update_app_env(
     app_id: str,
-    req: dict,
+    req: EnvUpdateRequest,
     db: Session = Depends(get_db),
     user: User = Depends(require_password_changed),
 ):
     """更新微应用的运行时 .env 环境变量"""
     app = _get_app_or_404(db, app_id)
     _check_owner(user, app)
-    app.runtime_env = req.get("runtime_env", "")
+    app.runtime_env = req.runtime_env
     app.updated_at = utcnow()
     db.commit()
     return {"message": "环境变量已更新", "app_id": app_id}
@@ -536,14 +538,14 @@ def get_app_config(
 @router.put("/{app_id}/config")
 def update_app_config(
     app_id: str,
-    req: dict,
+    req: ConfigUpdateRequest,
     db: Session = Depends(get_db),
     user: User = Depends(require_password_changed),
 ):
     """更新微应用的运行时配置"""
     app = _get_app_or_404(db, app_id)
     _check_owner(user, app)
-    app.runtime_config = json.dumps(req.get("runtime_config", {}), ensure_ascii=False)
+    app.runtime_config = json.dumps(req.runtime_config, ensure_ascii=False)
     app.updated_at = utcnow()
     db.commit()
     return {"message": "配置已更新", "app_id": app_id}

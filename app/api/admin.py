@@ -55,6 +55,11 @@ class UserListResponse(BaseModel):
     items: list
 
 
+class RollbackRequest(BaseModel):
+    """回滚请求：指定快照文件名"""
+    file: str
+
+
 # ---- 路由 ----
 
 @router.get("/users", response_model=UserListResponse)
@@ -207,7 +212,7 @@ def get_platform_logs(
     lines = max(1, min(lines, 5000))
     log_files = []
     # 当日平台日志 (格式: platform.YYYY-MM-DD.log)
-    from app.log_utils import today_str
+    from app.log_utils import today_str, tail_file_lines
     platform_log_key = f"platform.{today_str()}.log"
     platform_log_path = os.path.join(settings.logs_dir, platform_log_key)
     if os.path.exists(platform_log_path):
@@ -215,22 +220,14 @@ def get_platform_logs(
 
     result = {}
     for name, path in log_files:
-        try:
-            with open(path, "r", encoding="utf-8", errors="replace") as f:
-                all_lines = f.readlines()
-                result[name] = {
-                    "content": "".join(all_lines[-lines:]),
-                    "total_lines": len(all_lines),
-                    "shown_lines": min(lines, len(all_lines)),
-                }
-        except IOError:
-            result[name] = {
-                "content": "无法读取日志文件",
-                "total_lines": 0,
-                "shown_lines": 0,
-            }
+        tail = tail_file_lines(path, lines)
+        result[name] = {
+            "content": "".join(l + "\n" for l in tail),
+            "total_lines": _count_lines(path),
+            "shown_lines": len(tail),
+        }
 
-    # Also include recent per-app log file entries
+    # Also include recent per-app log file entries（仅读取尾部预览）
     import glob
     per_app_logs = []
     for log_file in sorted(glob.glob(os.path.join(settings.logs_dir, "*.log"))):
@@ -238,15 +235,14 @@ def get_platform_logs(
         if basename.startswith("platform.") or basename == "platform.log":
             continue
         try:
-            with open(log_file, "r", encoding="utf-8", errors="replace") as f:
-                content = f.read()
-            per_app_logs.append({
-                "file": basename,
-                "size_kb": round(os.path.getsize(log_file) / 1024, 1),
-                "content_tail": content[-2000:] if len(content) > 2000 else content,
-            })
-        except IOError:
-            pass
+            size_kb = round(os.path.getsize(log_file) / 1024, 1)
+        except OSError:
+            size_kb = 0
+        per_app_logs.append({
+            "file": basename,
+            "size_kb": size_kb,
+            "content_tail": _tail_bytes(log_file, 2000),
+        })
 
     return {
         "platform_log": result.get(platform_log_key, {}),
@@ -321,15 +317,18 @@ def get_system_stats(
     except Exception:
         disk_usage = {"error": "无法读取"}
 
-    # 平台运行时间
+    # 平台运行时间（/proc/uptime 只读一次，同时推导运行时长与启动时间点）
     uptime_str = ""
+    started_at = ""
     try:
         with open("/proc/uptime", "r") as f:
             uptime_sec = float(f.read().split()[0])
-            days = int(uptime_sec // 86400)
-            hours = int((uptime_sec % 86400) // 3600)
-            mins = int((uptime_sec % 3600) // 60)
-            uptime_str = f"{days}天 {hours}小时 {mins}分钟"
+        days = int(uptime_sec // 86400)
+        hours = int((uptime_sec % 86400) // 3600)
+        mins = int((uptime_sec % 3600) // 60)
+        uptime_str = f"{days}天 {hours}小时 {mins}分钟"
+        started_at_dt = datetime.datetime.now() - datetime.timedelta(seconds=uptime_sec)
+        started_at = started_at_dt.strftime("%Y-%m-%d %H:%M:%S")
     except Exception:
         uptime_str = "N/A"
 
@@ -342,16 +341,6 @@ def get_system_stats(
             with open(audit_path, "r", encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
                 recent_audit = [l.strip() for l in lines[-5:]]
-    except Exception:
-        pass
-
-    # 启动时间点
-    started_at = ""
-    try:
-        with open("/proc/uptime", "r") as f:
-            sec = float(f.read().split()[0])
-            started_at_dt = datetime.datetime.now() - datetime.timedelta(seconds=sec)
-            started_at = started_at_dt.strftime("%Y-%m-%d %H:%M:%S")
     except Exception:
         pass
 
@@ -427,21 +416,17 @@ def get_audit_logs(
 ):
     """获取审计日志（仅管理员）"""
     lines = max(1, min(lines, 5000))
-    from app.log_utils import today_str
+    from app.log_utils import today_str, tail_file_lines
     audit_key = f"audit.{today_str()}.log"
     audit_path = os.path.join(settings.logs_dir, audit_key)
 
     result = {"content": "", "total_lines": 0}
     if os.path.exists(audit_path):
-        try:
-            with open(audit_path, "r", encoding="utf-8", errors="replace") as f:
-                all_lines = f.readlines()
-                result = {
-                    "content": "".join(all_lines[-lines:]),
-                    "total_lines": len(all_lines),
-                }
-        except IOError:
-            pass
+        tail = tail_file_lines(audit_path, lines)
+        result = {
+            "content": "".join(l + "\n" for l in tail),
+            "total_lines": _count_lines(audit_path),
+        }
 
     # 列出所有历史审计日志文件
     import glob
@@ -472,6 +457,27 @@ def _safe_mtime(path: str) -> float:
         return os.path.getmtime(path)
     except OSError:
         return 0
+
+
+def _count_lines(path: str) -> int:
+    """流式统计文件行数（避免把整个文件读入内存）"""
+    try:
+        with open(path, "rb") as f:
+            return sum(1 for _ in f)
+    except OSError:
+        return 0
+
+
+def _tail_bytes(path: str, n: int) -> str:
+    """读取文件末尾至多 n 字节并解码（用于日志预览）"""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - n))
+            return f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
 
 
 def _parse_proc_statm(content: str) -> int:
@@ -606,14 +612,14 @@ def list_rollback_versions(
 
 @router.post("/upgrade/rollback")
 def execute_rollback(
-    req: dict,
+    req: RollbackRequest,
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("system_admin")),
     _auth: User = Depends(require_password_changed),
 ):
     """从指定快照文件恢复项目文件（回滚）"""
     import tarfile
-    snapshot_file = req.get("file", "")
+    snapshot_file = req.file
     if not snapshot_file:
         raise HTTPException(status_code=400, detail="未指定快照文件")
     if os.path.basename(snapshot_file) != snapshot_file:
@@ -677,9 +683,10 @@ def restart_service(
             return
         except Exception:
             pass
-        # 最后手段：SIGTERM 父进程（期望被进程管理器自动拉起）
+        # 最后手段：向自身发 SIGTERM，依赖 systemd Restart=always / 进程管理器自动拉起。
+        # 不能 kill 父进程：systemd 部署下父进程是 PID 1（非 root 无权且无意义）。
         try:
-            os.kill(os.getppid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGTERM)
         except Exception:
             pass
 

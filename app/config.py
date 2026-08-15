@@ -69,6 +69,14 @@ class Settings:
         self.container_runtime: str = self._config.get(
             "security", "container_runtime", fallback=""
         ).strip().lower()
+        # 容器沙箱是否共享宿主网络（bwrap 模式；关闭后应用完全断网）
+        self.container_share_net: bool = self._config.getboolean(
+            "security", "container_share_net", fallback=True
+        )
+        # 可信反向代理来源（逗号分隔 IP；留空=不信任 X-Forwarded-For，防伪造绕过限流）
+        self.trusted_proxies: str = self._config.get(
+            "security", "trusted_proxies", fallback=""
+        ).strip()
 
         # --- 服务 ---
         self.host: str = self._config.get("server", "host", fallback="0.0.0.0")
@@ -105,9 +113,14 @@ class Settings:
         try:
             with open(self._config_file, "w", encoding="utf-8") as f:
                 self._config.write(f)
-        except Exception:
-            # 写入失败时仍然使用内存中的密钥（通常因权限不足）
-            pass
+        except Exception as e:
+            # 写入失败时仍使用内存密钥，但必须明确告警：重启后密钥变化会使所有登录态失效
+            import logging
+            logging.getLogger("microcapsule.config").warning(
+                "无法将 secret_key 持久化到 %s（%s）：重启后所有用户登录态将失效，"
+                "请确认该文件对运行用户可写",
+                self._config_file, e,
+            )
         return new_key
 
     def _path(self, key: str, base: str, default_rel: str) -> str:

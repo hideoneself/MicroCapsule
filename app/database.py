@@ -75,41 +75,46 @@ def get_db():
 
 
 def _auto_migrate_columns():
-   """自动补加模型新增的列，避免 column not found 错误。仅对 SQLite 有效。"""
-   from sqlalchemy import inspect, text
-   if not settings.database_connection.startswith("sqlite"):
-       return  # MySQL/Oracle 请使用 Alembic migration
+    """自动补加模型新增的列，避免 column not found 错误。仅对 SQLite 有效。"""
+    from sqlalchemy import inspect, text
+    if not settings.database_connection.startswith("sqlite"):
+        return  # MySQL/Oracle 请使用 Alembic migration
 
-   insp = inspect(engine)
-   table_names = insp.get_table_names()
+    insp = inspect(engine)
+    table_names = insp.get_table_names()
 
-   # 从所有声明模型中收集列定义
-   from sqlalchemy import Table
-   for mapper in Base.registry.mappers:
-       table_name = mapper.local_table.name
-       if table_name not in table_names:
-           continue
+    # 从所有声明模型中收集列定义
+    for mapper in Base.registry.mappers:
+        table_name = mapper.local_table.name
+        if table_name not in table_names:
+            continue
 
-       existing_cols = {c["name"] for c in insp.get_columns(table_name)}
-       for col in mapper.local_table.columns:
-           if col.name not in existing_cols:
-               try:
-                   col_type = str(col.type)
-                   with engine.connect() as conn:
-                       conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col.name} {col_type}"))
-                       conn.commit()
-                   logger.info(f"Auto-migrated: {table_name}.{col.name} ({col_type})")
-               except Exception as e:
-                   logger.warning(f"Auto-migrate failed: {table_name}.{col.name} — {e}")
+        existing_cols = {c["name"] for c in insp.get_columns(table_name)}
+        for col in mapper.local_table.columns:
+            if col.name not in existing_cols:
+                try:
+                    # 用方言编译生成合法 DDL 类型（Enum 等 str() 会得到非法 SQLite 类型）
+                    col_type = col.type.compile(dialect=engine.dialect)
+                    with engine.connect() as conn:
+                        conn.execute(
+                            text(
+                                f'ALTER TABLE "{table_name}" '
+                                f'ADD COLUMN "{col.name}" {col_type}'
+                            )
+                        )
+                        conn.commit()
+                    logger.info(f"Auto-migrated: {table_name}.{col.name} ({col_type})")
+                except Exception as e:
+                    logger.warning(f"Auto-migrate failed: {table_name}.{col.name} — {e}")
 
 
 def init_db():
+    """首次初始化时创建所有表，并自动补加新增列"""
     # Ensure all models are imported so Base.metadata is populated
     import app.models.user  # noqa: F401
     import app.models.app   # noqa: F401
     import app.models.task   # noqa: F401
     import app.models.upgrade # noqa: F401
-    """首次初始化时创建所有表"""
     Base.metadata.create_all(bind=engine)
 
     # 自动补加新增列（仅 SQLite；MySQL/Oracle 请用 Alembic）

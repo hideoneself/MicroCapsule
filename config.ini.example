@@ -27,6 +27,12 @@ seccomp_enabled = true
 ;   bwrap = 使用 rootless bubblewrap 将微应用装入独立文件系统/用户/PID 命名空间（推荐，需安装 bubblewrap）
 ;   留空  = 使用进程级沙箱（setpriv + cgroup）
 container_runtime =
+; 容器沙箱是否共享宿主网络（仅 bwrap 模式；true=共享网络，false=应用完全断网）
+container_share_net = true
+; 可信反向代理来源（逗号分隔 IP，* 表示信任任意来源；留空=不信任 X-Forwarded-For）
+; 平台前若挂了 Nginx 等反向代理，请填其地址（如 127.0.0.1），
+; 否则客户端 IP 识别与登录/注册限流将使用 TCP 对端地址，防止伪造 XFF 绕过限流
+trusted_proxies =
 
 [server]
 host = 0.0.0.0

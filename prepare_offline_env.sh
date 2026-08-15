@@ -102,8 +102,9 @@ if [ "$WHL_COUNT" -eq 0 ] && [ "$SRC_COUNT" -eq 0 ]; then
 fi
 
 # ---- 清理临时文件 ----
+# 注意：第 3 轮下载的 pip-*.whl 必须保留，供离线环境的 pip 自举安装使用（install.sh 依赖），
+# 此处不再删除它们。
 log_step "清理临时文件..."
-rm -f "$WHEELS_DIR"/pip-* 2>/dev/null || true
 
 # ---- 生成校验信息 ----
 log_step "生成依赖校验信息..."

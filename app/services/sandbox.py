@@ -264,27 +264,58 @@ def apply_app_dir_permissions(root_dir: str, gid: int) -> bool:
         return False
 
 
+# setpriv 加固能力缓存：CentOS 7 的 util-linux 2.23 缺少 --no-new-privs / --rlimit /
+# --seccomp-filter 等选项，需按能力裁剪命令，否则 setpriv 直接报错退出导致微应用无法启动。
+_setpriv_caps_cache: Optional[set] = None
+
+
+def _setpriv_hardening_caps() -> set:
+    """检测 setpriv 支持的加固选项（缓存结果，避免每次启动都执行子进程）"""
+    global _setpriv_caps_cache
+    if _setpriv_caps_cache is not None:
+        return _setpriv_caps_cache
+    caps: set = set()
+    try:
+        p = subprocess.run(["/usr/bin/setpriv", "--help"], capture_output=True, timeout=5)
+        text = (p.stdout or b"") + (p.stderr or b"")
+        for opt in (b"--no-new-privs", b"--rlimit", b"--seccomp-filter"):
+            if opt in text:
+                caps.add(opt.decode())
+    except Exception:
+        pass
+    _setpriv_caps_cache = caps
+    return caps
+
+
 def build_run_command(
     python_path: str,
     main_py: str,
     cpu_limit_s: int,
     seccomp_file: str = "",
     sandbox_user: str = "",
+    caps: Optional[set] = None,
 ) -> list:
     """
     构建加固后的启动命令：
-      [sudo -n -u <user> --] setpriv --no-new-privs --rlimit=cpu=N:N [--seccomp-filter=f] python main.py
+      [sudo -n -u <user> --] setpriv [--no-new-privs] [--rlimit=cpu=N:N] [--seccomp-filter=f] python main.py
+
+    caps 为 setpriv 支持的选项集合；传 None 时默认假定支持全部选项（测试/现代系统）。
+    老版本 setpriv（如 CentOS 7）缺失的选项会被自动跳过。
     """
+    if caps is None:
+        caps = {"--no-new-privs", "--rlimit", "--seccomp-filter"}
     cmd = []
     if sandbox_user:
         cmd += [
             "sudo", "-n", "-u", sandbox_user,
             "--preserve-env=APP_PORT,APP_HOST", "--",
         ]
-    cmd += ["/usr/bin/setpriv", "--no-new-privs"]
-    if cpu_limit_s and cpu_limit_s > 0:
+    cmd += ["/usr/bin/setpriv"]
+    if "--no-new-privs" in caps:
+        cmd += ["--no-new-privs"]
+    if cpu_limit_s and cpu_limit_s > 0 and "--rlimit" in caps:
         cmd.append(f"--rlimit=cpu={int(cpu_limit_s)}:{int(cpu_limit_s)}")
-    if seccomp_file:
+    if seccomp_file and "--seccomp-filter" in caps:
         cmd.append(f"--seccomp-filter={seccomp_file}")
     cmd += [python_path, main_py]
     return cmd
@@ -296,11 +327,13 @@ def build_bwrap_command(
     app_dir: str,
     app_id: str,
     cpu_limit_s: int,
+    share_net: bool = True,
 ) -> list:
     """
     构建 rootless bubblewrap 容器启动命令（文件系统/用户/PID 命名空间隔离）。
 
-    - --unshare-all + --share-net：用户/挂载/PID/IPC/UTS 隔离，网络共享（平台代理经 127.0.0.1 访问）
+    - --unshare-all：用户/挂载/PID/IPC/UTS 隔离；share_net=True 时 --share-net 保留宿主网络
+      （平台代理经 127.0.0.1 访问，但应用也获得宿主全量网络访问，可由配置关闭）
     - --die-with-parent：bwrap 退出时容器内进程随之终止
     - 平台根目录以 tmpfs 覆盖（仅重新挂载本应用目录），config.ini / data / 其他应用对应用不可见
     - /usr /lib /lib64 /etc /var /sys 只读绑定，应用无法篡改系统文件
@@ -314,7 +347,11 @@ def build_bwrap_command(
 
     cmd = [
         "/usr/bin/bwrap",
-        "--unshare-all", "--share-net", "--die-with-parent", "--new-session",
+        "--unshare-all",
+    ]
+    if share_net:
+        cmd += ["--share-net"]
+    cmd += ["--die-with-parent", "--new-session",
         "--ro-bind-try", "/usr", "/usr",
         "--ro-bind-try", "/lib", "/lib",
         "--ro-bind-try", "/lib64", "/lib64",
@@ -755,6 +792,9 @@ class MicroAppSandbox:
                 logger.warning("seccomp 过滤未启用（非 x86_64 或生成失败）")
         self._seccomp_file = seccomp_file
 
+        # 检测 setpriv 能力：老版本（CentOS 7 util-linux 2.23）缺少加固选项，需裁剪
+        setpriv_caps = _setpriv_hardening_caps()
+
         if sandbox_mode == "bwrap":
             cmd = build_bwrap_command(
                 python_path=python_path,
@@ -762,6 +802,7 @@ class MicroAppSandbox:
                 app_dir=self.app_dir,
                 app_id=self.app.app_id,
                 cpu_limit_s=cpu_limit_s,
+                share_net=settings.container_share_net,
             )
         else:
             cmd = build_run_command(
@@ -770,6 +811,7 @@ class MicroAppSandbox:
                 cpu_limit_s=cpu_limit_s,
                 seccomp_file=seccomp_file,
                 sandbox_user=run_user,
+                caps=setpriv_caps,
             )
         self._run_cmd = cmd
         logger.info(f"沙箱启动命令: {' '.join(cmd)}")
@@ -796,6 +838,7 @@ class MicroAppSandbox:
                     cpu_limit_s=cpu_limit_s,
                     seccomp_file="",
                     sandbox_user="",
+                    caps=setpriv_caps,
                 )
             elif run_user:
                 logger.warning("sudo/setpriv 不可用，降级为平台同用户运行")
@@ -805,6 +848,7 @@ class MicroAppSandbox:
                     cpu_limit_s=cpu_limit_s,
                     seccomp_file=seccomp_file,
                     sandbox_user="",
+                    caps=setpriv_caps,
                 )
             if fallback_cmd:
                 self._run_cmd = fallback_cmd
@@ -864,6 +908,8 @@ class MicroAppSandbox:
         self._write_log("system", f"  目录: {self.app_dir}")
         self._write_log("system", f"  主文件: {main_py}")
         self._write_log("system", f"  进程状态: 运行中")
+        self._write_log("system", f"  访问地址: http://<IP>:{self.app.port}")
+        self._write_log("system", f"  端口: {self.app.port}")
 
         return self._process.pid
 
@@ -907,12 +953,14 @@ class MicroAppSandbox:
         self._kill_cgroup()
         self._cleanup_cgroup()
         self._cleanup_seccomp_file()
+        # 停止前补写最后一条日志，并确保其刷入数据库后再关闭文件句柄
+        self._write_log("system", "应用已停止")
+        self._flush_buffer_to_db()
         with self._log_lock:
             self._close_log_file()
         self.app.pid = -1
         self.app.status = "stopped"
         self.db.commit()
-        self._write_log("system", "应用已停止")
 
     def _kill_cgroup(self):
         """向 cgroup.kill 写入 1，终止该 cgroup 内所有进程"""
@@ -1115,7 +1163,13 @@ class MicroAppSandbox:
             self._flush_buffer_to_db()
 
     def _flush_buffer_to_db(self):
-        """将缓冲队列中的日志批量写入数据库"""
+        """
+        将缓冲队列中的日志批量写入数据库。
+
+        使用独立的 SessionLocal 会话而非构造时传入的请求级会话：
+        该函数由后台刷写线程调用，会存活到 HTTP 请求结束之后，
+        而请求级会话在请求返回后即被 get_db 关闭。
+        """
         with self._buffer_lock:
             if not self._log_buffer:
                 return
@@ -1123,12 +1177,17 @@ class MicroAppSandbox:
             self._log_buffer.clear()
 
         try:
-            for log_type, message in items:
-                log = AppLog(app_id=self.app.app_id, log_type=log_type, message=message)
-                self.db.add(log)
-            self.db.commit()
+            from app.database import SessionLocal
+            session = SessionLocal()
+            try:
+                for log_type, message in items:
+                    log = AppLog(app_id=self.app.app_id, log_type=log_type, message=message)
+                    session.add(log)
+                session.commit()
+            finally:
+                session.close()
         except Exception:
-            self.db.rollback()
+            logger.warning(f"应用 {self.app.app_id} 日志入库失败，已丢弃 {len(items)} 条")
 
     def get_logs(self, limit: int = 100, offset: int = 0) -> list:
         """从数据库查询日志"""
