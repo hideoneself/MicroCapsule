@@ -472,6 +472,7 @@ code {
 .app-card.status-error::before { background: var(--red-400); }
 .app-card:hover::before { opacity: 1; }
 .app-card:hover { border-color: var(--border-color); transform: translateY(-2px); box-shadow: var(--shadow-card); }
+.app-card[data-action="visit"] { cursor: pointer; }
 
 .app-card-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
 .app-card-title { font-size: 15px; font-weight: 600; }

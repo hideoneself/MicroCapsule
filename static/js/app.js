@@ -1085,7 +1085,9 @@
         const statusCls = { running: "badge-running", stopped: "badge-stopped", error: "badge-error" };
         const statusCardCls = { running: "status-running", stopped: "status-stopped", error: "status-error" };
         const visibleStatus = app.can_manage ? app.status : (app.status === "running" ? "running" : "stopped");
-        return '<div class="app-card ' + (statusCardCls[visibleStatus] || "status-stopped") + '">'
+        const visitAction = app.status === "running"
+            ? ' data-action="visit" data-appid="' + escapeHtml(app.app_id) + '"' : '';
+        return '<div class="app-card ' + (statusCardCls[visibleStatus] || "status-stopped") + '"' + visitAction + '>'
             + '<div class="app-card-header">'
             + '<div>'
             + '<div class="app-card-title">' + escapeHtml(app.name) + '</div>'
