@@ -730,6 +730,8 @@
                 break;
             case "admin-users":
                 loadAdminUsers();
+                break;
+            case "admin-security":
                 loadSecurityPolicy();
                 break;
             case "tasks":
@@ -2568,16 +2570,19 @@ function formatTime(iso) {
         return policy;
     }
     async function loadSecurityPolicy() {
-        if (state.user?.role !== 'admin' || state.currentPage !== 'admin-users') return;
+        if (state.user?.role !== 'admin' || state.currentPage !== 'admin-security') return;
         const token=state.token,userId=state.user.id,version=++policyRequestVersion,status=document.getElementById('security-policy-status');
+        const button = document.getElementById('btn-security-policy-save');
         policyController?.abort();policyController=new AbortController();
+        button.disabled = true;
         status.textContent='正在加载安全策略…';
-        try { const result=await api('GET','/admin/security-policy',null,policyController.signal,token); if(version!==policyRequestVersion||token!==state.token||userId!==state.user?.id)return; setPolicyForm(result);status.textContent='安全策略已加载'; }
+        try { const result=await api('GET','/admin/security-policy',null,policyController.signal,token); if(version!==policyRequestVersion||token!==state.token||userId!==state.user?.id)return; setPolicyForm(result);button.disabled=false;status.textContent='安全策略已加载'; }
         catch(err){if(version===policyRequestVersion&&token===state.token)status.textContent='加载失败：'+err.message;}
     }
     async function saveSecurityPolicy(event) {
-        event.preventDefault(); if(state.user?.role!=='admin')return;
+        event.preventDefault(); if(state.user?.role!=='admin'||state.currentPage!=='admin-security')return;
         const button=document.getElementById('btn-security-policy-save'),status=document.getElementById('security-policy-status'); let payload;
+        if (button.disabled) return;
         try{payload=readPolicyForm();}catch(err){status.textContent=err.message;return;}
         const token=state.token,userId=state.user.id,version=++policyRequestVersion;policyController?.abort();policyController=new AbortController();
         button.disabled=true;status.textContent='正在保存安全策略…';

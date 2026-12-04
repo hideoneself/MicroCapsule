@@ -1063,7 +1063,6 @@ code {
     color: var(--text-primary); background: var(--navy-800); font-family: inherit;
 }
 .session-dialog::backdrop { background: rgba(10, 22, 40, .82); }
-.security-eyebrow { color: var(--cyan-400); font: 600 10px/1.4 "JetBrains Mono",Consolas,monospace; letter-spacing: .14em; }
 .session-help,.session-ui-status,.security-policy-status { color: var(--text-secondary); font-size: 12px; line-height: 1.6; }
 .session-list { display: grid; gap: 10px; margin: 18px 0; }
 .session-ledger-row {
@@ -1082,7 +1081,7 @@ code {
 .session-ui-status { min-height: 38px; }
 .security-policy-card { margin-top: 20px; padding: 22px; border: 1px solid var(--border-color); border-left: 3px solid var(--cyan-400); border-radius: 0 var(--radius-lg) var(--radius-lg) 0; background: var(--bg-card); }
 .security-policy-heading { display: flex; justify-content: space-between; align-items: start; gap: 16px; margin-bottom: 18px; }
-.security-policy-heading h3 { margin-top: 2px; font-size: 16px; }
+.security-policy-heading h2 { margin-top: 2px; font-size: 16px; }
 .security-policy-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
 .security-policy-grid label { display: grid; gap: 6px; color: var(--text-secondary); font-size: 12px; }
 .security-policy-grid input { width: 100%; padding: 9px 10px; border: 1px solid var(--border-color); border-radius: var(--radius); background: var(--navy-900); color: var(--text-primary); font: inherit; font-variant-numeric: tabular-nums; }

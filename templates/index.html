@@ -41,6 +41,9 @@
                         <a class="nav-item nav-child" data-page="admin-users" href="#">
                             <span class="nav-icon">👤</span> <span>用户管理</span>
                         </a>
+                        <a class="nav-item nav-child" data-page="admin-security" href="#">
+                            <span class="nav-icon" aria-hidden="true">🔒</span> <span>登录与会话安全</span>
+                        </a>
                         <a class="nav-item nav-child" data-page="admin-logs" href="#" id="nav-admin-logs">
                             <span class="nav-icon">📋</span> <span>平台日志</span>
                         </a>
@@ -279,9 +282,15 @@
                             <button type="button" id="admin-users-next" disabled>下一页</button>
                         </nav>
                     </div>
+            </section>
+
+            <section class="page" id="page-admin-security">
+                <div class="page-header">
+                    <h1>登录与会话安全</h1>
+                </div>
                 <section class="security-policy-card" aria-labelledby="security-policy-title">
                     <div class="security-policy-heading">
-                        <div><p class="security-eyebrow">AUTH POLICY</p><h3 id="security-policy-title">登录与会话安全</h3></div>
+                        <h2 id="security-policy-title">安全策略</h2>
                         <button type="button" class="btn btn-sm" id="btn-security-policy-reload">重新加载</button>
                     </div>
                     <form id="security-policy-form" class="security-policy-grid" novalidate>
@@ -294,7 +303,7 @@
                         <label>活动写入（秒）<input name="session_touch_seconds" type="number" min="10" max="3600" required></label>
                         <label>记录保留（小时）<input name="retention_seconds" data-multiplier="3600" type="number" min="1" max="8760" required></label>
                         <label>清理批次<input name="prune_batch_size" type="number" min="1" max="5000" required></label>
-                        <div class="security-policy-actions"><button type="submit" class="btn btn-primary" id="btn-security-policy-save">保存安全策略</button></div>
+                        <div class="security-policy-actions"><button type="submit" class="btn btn-primary" id="btn-security-policy-save" disabled>保存安全策略</button></div>
                     </form>
                     <p id="security-policy-status" class="security-policy-status" role="status" aria-live="polite" aria-atomic="true"></p>
                 </section>
