@@ -9,6 +9,7 @@ import os
 import sys
 import asyncio
 import urllib.parse
+from html import escape
 
 from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
@@ -408,9 +409,10 @@ release = load_release_metadata(settings.project_root)
 
 
 def _render_frontend():
-    # The loader validates the token; a fixed placeholder avoids a template dependency.
+    version_label = "未标记版本" if release.version == "unknown" else f"v{release.version}"
     with open(index_html, encoding="utf-8") as source:
         html = source.read().replace("__ASSET_VERSION__", release.asset_version)
+    html = html.replace("__PLATFORM_VERSION__", escape(version_label))
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 
@@ -418,7 +420,7 @@ def _render_frontend():
 async def serve_frontend():
     if os.path.exists(index_html):
         return _render_frontend()
-    return {"message": "微舱（MicroCapsule）API 服务运行中", "version": "1.1.0"}
+    return {"message": "微舱（MicroCapsule）API 服务运行中", "version": release.version}
 
 
 @app.get("/api/system/version")
