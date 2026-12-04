@@ -703,7 +703,7 @@
 
         state.currentPage = page;
 
-        // 离开内存统计页时停止自动刷新
+        // 离开系统性能统计页时停止自动刷新
         if (memoryRefreshTimer && page !== "admin-memory") {
             clearInterval(memoryRefreshTimer);
             memoryRefreshTimer = null;
@@ -2735,7 +2735,7 @@ function formatTime(iso) {
     }
 
     // ============================================================
-    //  内存统计
+    //  系统性能统计
     // ============================================================
     var memoryRefreshTimer = null;
 
@@ -2750,7 +2750,7 @@ function formatTime(iso) {
         const isCurrent = currentView();
         if (!isCurrent() || state.user.role !== "admin") return;
         try {
-            const res = await api("GET", "/admin/memory-stats");
+            const res = await api("GET", "/admin/system-performance");
             if (!isCurrent()) return;
             renderMemoryStats(res);
         } catch (err) {
@@ -2771,7 +2771,7 @@ function formatTime(iso) {
         if (!el) return;
         const sys = res.system || {};
         const plat = res.platform || {};
-        let html = memoryOverviewHtml(sys, plat);
+        let html = performanceOverviewHtml(sys, plat);
 
         const apps = res.apps || [];
         if (apps.length === 0) {
@@ -2780,7 +2780,7 @@ function formatTime(iso) {
             const statusLabels = { running: "运行中", stopped: "已停止", error: "异常" };
             const statusCls = { running: "badge-running", stopped: "badge-stopped", error: "badge-error" };
             html += '<table class="data-table" style="margin-top:16px;"><thead><tr>'
-                + '<th>应用</th><th>状态</th><th>PID</th><th>端口</th><th>当前内存</th><th>内存上限</th><th>占用率</th>'
+                + '<th>应用</th><th>状态</th><th>PID</th><th>端口</th><th>当前内存</th><th>内存上限</th><th>内存占用率</th>'
                 + '</tr></thead><tbody>';
             apps.forEach(function(a) {
                 const pct = Math.min(100, a.usage_pct || 0);
@@ -2800,14 +2800,22 @@ function formatTime(iso) {
         el.innerHTML = html;
     }
 
-    function memoryOverviewHtml(sys, plat) {
+    function performanceOverviewHtml(sys, plat) {
         const valid = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
         const total = valid(sys.total_mb) ? sys.total_mb : 0;
         const ratio = value => total > 0 && valid(value) ? Math.min(100, Math.max(0, value / total * 100)) : null;
         const used = ratio(sys.used_mb);
         const available = ratio(sys.available_mb);
         const platform = ratio(plat.rss_mb);
+        const cpu = valid(sys.cpu_percent) && sys.cpu_percent <= 100 ? sys.cpu_percent : null;
         const percent = value => value === null ? "—" : value.toFixed(1) + "%";
+        const meter = (label, value) => '<div class="memory-capacity"><div class="memory-capacity-head"><span>'
+            + label + '</span><strong>' + percent(value) + '</strong></div>'
+            + '<div class="memory-capacity-track" role="meter" aria-label="' + label
+            + '" aria-valuemin="0" aria-valuemax="100" '
+            + (value === null ? 'aria-valuetext="暂无数据"' : 'aria-valuenow="' + value.toFixed(1) + '"')
+            + '><span class="memory-capacity-fill' + (value !== null && value >= 90 ? ' is-high' : '')
+            + '" style="width:' + (value === null ? 0 : value.toFixed(1)) + '%"></span></div></div>';
         const icon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/></svg>';
         const valueHtml = value => {
             if (!valid(value)) return '<span class="memory-number">—</span>';
@@ -2818,15 +2826,14 @@ function formatTime(iso) {
             + '<div class="memory-card-top"><span class="memory-card-label">' + label + '</span><span class="memory-card-icon">' + icon + '</span></div>'
             + '<div class="memory-card-value">' + valueHtml(value) + '</div>'
             + '<div class="memory-card-foot"><span>' + detail + '</span><span class="memory-card-tag">' + tag + '</span></div></article>';
-        let html = '<section class="memory-overview" aria-label="系统内存概览"><div class="memory-cards">';
+        let html = '<section class="memory-overview" aria-label="系统性能概览"><div class="performance-meters">'
+            + meter('系统 CPU 使用率', cpu) + meter('系统内存使用率', used)
+            + '</div><div class="memory-cards">';
         html += card('系统总内存', sys.total_mb, 'total', '服务器内存容量', 'TOTAL');
         html += card('系统已用', sys.used_mb, used !== null && used >= 90 ? 'warning' : 'used', '占总内存 ' + percent(used), 'USED');
         html += card('系统可用', sys.available_mb, 'available', '占总内存 ' + percent(available), 'AVAILABLE');
         html += card('平台进程', plat.rss_mb, 'platform', '占总内存 ' + percent(platform), 'RSS');
-        html += '</div><div class="memory-capacity"><div class="memory-capacity-head"><span>系统内存使用率</span><strong>' + percent(used) + '</strong></div>';
-        html += '<div class="memory-capacity-track" role="progressbar" aria-label="系统内存使用率" aria-valuemin="0" aria-valuemax="100" '
-            + (used === null ? 'aria-valuetext="暂无数据"' : 'aria-valuenow="' + used.toFixed(1) + '"') + '><span class="memory-capacity-fill' + (used !== null && used >= 90 ? ' is-high' : '') + '" style="width:' + (used === null ? 0 : used.toFixed(1)) + '%"></span></div>';
-        html += '<div class="memory-capacity-foot"><span><i></i> 已用 / 总内存</span><span>平台进程内存已计入系统已用，无需相加</span></div></div></section>';
+        html += '</div></section>';
         return html;
     }
 
@@ -2843,7 +2850,7 @@ function formatTime(iso) {
         });
     });
 
-    // 内存统计手动刷新
+    // 系统性能统计手动刷新
     var btnMemory = document.getElementById("btn-refresh-memory");
     if (btnMemory) btnMemory.addEventListener("click", loadMemoryStats);
 

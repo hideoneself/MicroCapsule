@@ -668,14 +668,14 @@ code {
 .memory-card--warning .memory-number { color:var(--memory-accent); }
 .memory-card-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:13px; border-top:1px solid var(--border-color); color:var(--text-secondary); font-size:11px; flex-wrap:wrap; }
 .memory-card-tag { color:var(--memory-accent); font-size:9px; font-weight:600; letter-spacing:1.1px; }
-.memory-capacity { margin-top:16px; padding:20px 22px; background:rgba(10,22,40,.45); border:1px solid var(--border-color); border-radius:12px; }
+.performance-meters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-bottom:16px; }
+.memory-capacity { padding:20px 22px; background:rgba(10,22,40,.45); border:1px solid var(--border-color); border-radius:12px; }
 .memory-capacity-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; font-size:12px; color:var(--text-secondary); }
 .memory-capacity-head strong { font-size:15px; color:var(--text-primary); font-variant-numeric:tabular-nums; }
 .memory-capacity-track { height:9px; border-radius:8px; background:rgba(82,215,160,.14); overflow:hidden; }
 .memory-capacity-fill { display:block; height:100%; border-radius:8px; background:var(--memory-blue); }
 .memory-capacity-fill.is-high { background:#ff8b7e; }
-.memory-capacity-foot { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-top:12px; font-size:11px; color:var(--text-secondary); }
-.memory-capacity-foot i { display:inline-block; width:7px; height:7px; margin-right:5px; border-radius:50%; background:var(--memory-blue); }
+@media(max-width:540px) { .performance-meters { grid-template-columns:1fr; gap:10px; } }
 @media(max-width:1100px) { .memory-cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:540px) { .memory-cards { gap:10px; } .memory-card { padding:16px; border-radius:10px; } .memory-card::before { left:16px; right:16px; } .memory-card-top { margin-bottom:16px; } .memory-number { font-size:28px; } .memory-unit { font-size:12px; } .memory-card-tag { display:none; } .memory-capacity { padding:16px; } }
 .upload-history-item .h-time { color: var(--text-muted); font-size: 11px; }

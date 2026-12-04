@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.config import persist_security_policy, security_policy_values, settings
 from app.services.log_presentation import public_log_text, public_log_line
+from app.services.system_cpu import system_cpu
 import os, glob, stat
 from app.models.user import User
 from app.models.app import MicroApp, AppAccessGrant, AppLaunchTicket
@@ -747,13 +748,14 @@ def get_system_stats(
     }
 
 
+@router.get("/system-performance")
 @router.get("/memory-stats")
 def get_memory_stats(
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("system_admin")),
     _auth: User = Depends(require_password_changed),
 ):
-    """内存统计：系统 / 平台 / 各微应用 RSS 与上限（仅管理员）"""
+    """系统 CPU 和内存，以及平台和各微应用内存（仅管理员）。"""
     from app.models.app import MicroApp
 
     # 系统内存（/proc/meminfo，KB → MB）
@@ -792,7 +794,7 @@ def get_memory_stats(
         })
 
     return {
-        "system": system,
+        "system": {**system, "cpu_percent": system_cpu.sample()},
         "platform": {"rss_mb": platform_rss_mb},
         "apps": apps,
     }
