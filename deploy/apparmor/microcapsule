@@ -1,0 +1,7 @@
+# Explicitly selected by systemd; no executable attachment or global sysctl change.
+# Filesystem/process isolation remains the responsibility of Bubblewrap.
+abi <abi/4.0>,
+include <tunables/global>
+profile microcapsule flags=(unconfined) {
+  userns,
+}

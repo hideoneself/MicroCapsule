@@ -1,0 +1,30 @@
+[Unit]
+Description=MicroCapsule signed release updater
+ConditionPathIsDirectory=/var/lib/microcapsule-updater/state
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/usr/local/lib/microcapsule-updater
+ExecStart=/usr/bin/python3 -ISB /usr/local/lib/microcapsule-updater/tools/updater.py
+UMask=0027
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_SETUID CAP_SETGID
+# Retain the already bounded capability needed to launch the micro worker.
+AmbientCapabilities=CAP_SETUID
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+ReadWritePaths=/opt/microcapsule /var/lib/microcapsule-updater
+TimeoutStartSec=25min
+TimeoutStopSec=20s

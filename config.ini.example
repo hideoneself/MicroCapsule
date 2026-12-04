@@ -1,0 +1,84 @@
+[database]
+; 数据库连接字符串 - 支持平滑演进
+; SQLite:   sqlite:///./data/platform.db
+; MySQL:    mysql+pymysql://user:pass@host:3306/platform
+; Oracle:   oracle+oracledb://user:pass@host:1521/service
+connection = sqlite:///./data/platform.db
+
+[platform]
+; 平台基础路径（相对路径基于 backend/ 目录）
+apps_dir = ./apps
+uploads_dir = ./uploads
+logs_dir = ./logs
+data_dir = ./data
+
+; 微应用资源限制（默认）
+default_max_memory_mb = 256
+; 内存准入额外保留空间（并非预占内存）
+reserve_memory_mb = 256
+app_startup_timeout_s = 30
+default_max_cpu_time_s = 300
+
+[containers]
+; 是否启用 OCI 容器微应用；Podman 不可用时不影响 Python 微应用
+enabled = true
+; Podman 可执行文件路径
+binary = /usr/bin/podman
+; OCI 上传包最大字节数（默认 2 GiB）
+upload_max_bytes = 2147483648
+; 容器 PID 数量上限
+pids_limit = 256
+; 容器启动健康检查超时（秒）
+startup_timeout_s = 30
+
+[docker]
+; Docker 模式通过本地 Unix socket 调用受限运行代理；默认关闭。
+enabled = false
+agent_socket = /run/microcapsule-agent/agent.sock
+; 与运行代理共享的原始密钥文件，至少 32 字节。
+agent_secret = /run/secrets/microcapsule-agent-secret
+instance_id = default
+network_name = microcapsule-internal
+; 必须指定版本标签（不可 latest）或 sha256 摘要。
+python_runner_image = microcapsule/python-runner:1.0.0
+
+[security]
+; 静态扫描启用（上传微应用时进行 AST 静态安全扫描）
+static_scan_enabled = true
+; 旧运行方式兼容字段；当前 Bubblewrap 使用平台服务账户，保持留空
+sandbox_user =
+; 旧运行方式兼容字段；当前 Bubblewrap 路径不加载此自定义 seccomp 过滤器
+seccomp_enabled = true
+; 容器沙箱运行方式：
+;   bwrap = 使用 rootless bubblewrap 将微应用装入独立文件系统/用户/PID 命名空间（推荐，需安装 bubblewrap）
+;   Python 微应用要求 bwrap；缺少隔离条件时拒绝启动，不再降级。
+container_runtime = bwrap
+; 容器沙箱是否共享宿主网络（仅 bwrap 模式；true=共享网络，false=应用完全断网）
+container_share_net = true
+; 可选严格浏览器沙箱：禁止微应用访问同源存储/API、提交表单及主动联网；可能影响交互应用
+frontend_sandbox = false
+; 每个应用（包含安装依赖时）的进程数与 CPU 配额；CPU 时间预算另由 max_cpu_time_s 控制
+sandbox_pids_limit = 128
+sandbox_cpu_quota = 1.0
+; 可信反向代理来源（逗号分隔的明确 IP/CIDR；禁止 *；留空=不信任 X-Forwarded-For）
+; 平台前若挂了 Nginx 等反向代理，请填其地址或网段（如 127.0.0.1 或 10.0.0.0/24），
+; 否则客户端 IP 识别与登录/注册限流将使用 TCP 对端地址，防止伪造 XFF 绕过限流
+trusted_proxies =
+
+[server]
+; 微应用独立访问端口，必须与平台 port 不同；内网需允许客户端访问此端口。
+app_gateway_port = 8081
+; HTTPS/反向代理部署时填写独立源，例如 https://apps.example.internal
+; 留空时使用当前平台主机名 + app_gateway_port。切勿代理到平台同一源。
+app_gateway_origin =
+
+host = 0.0.0.0
+port = 8080
+; secret_key 留空时，首次启动会自动生成随机密钥并写回本文件
+secret_key =
+
+[logging]
+; 单个日志文件大小上限（字节），超出后轮转为 {name}.YYYY-MM-DD.N.log；0 表示不限制
+max_bytes = 52428800
+; 日志保留天数（按文件修改时间清理）
+backup_days = 15

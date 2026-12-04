@@ -1,0 +1,14 @@
+# Ubuntu 24.04 / CPython 3.12 direct dependencies.
+# Install requirements.lock.txt for a reproducible deployment.
+fastapi==0.141.1
+uvicorn==0.34.2
+python-multipart==0.0.32
+pydantic==2.11.5
+sqlalchemy==2.0.41
+greenlet==3.2.2
+alembic==1.16.1
+python-jose==3.5.0
+cryptography==50.0.1
+bcrypt==5.0.0
+requests==2.34.2
+pip==26.2.1

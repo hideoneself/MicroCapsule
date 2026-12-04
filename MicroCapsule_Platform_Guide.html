@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>微舱（MicroCapsule）平台二次开发与部署指南 v1.1.0</title>
+<style>
+  :root {
+    --bg: #f8f9fa;
+    --fg: #1a1a2e;
+    --accent: #0d6efd;
+    --accent-light: #e7f0ff;
+    --border: #dee2e6;
+    --code-bg: #f4f5f7;
+    --code-fg: #24292e;
+    --table-alt: #f8f9fa;
+    --warn-bg: #fff3cd;
+    --warn-border: #ffc107;
+    --green-bg: #d1e7dd;
+    --red-bg: #f8d7da;
+  }
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    line-height: 1.7;
+    font-size: 15px;
+  }
+  .container { max-width: 960px; margin: 0 auto; padding: 40px 24px 80px; }
+  h1, h2, h3 { color: #0d1b2a; margin-top: 1.8em; margin-bottom: 0.6em; font-weight: 600; }
+  h1 { font-size: 1.9em; margin-top: 0.3em; border-bottom: 2px solid var(--accent); padding-bottom: 0.3em; }
+  h2 { font-size: 1.4em; border-left: 4px solid var(--accent); padding-left: 10px; }
+  h3 { font-size: 1.15em; }
+  p, li { margin-bottom: 0.5em; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code {
+    background: var(--code-bg);
+    color: #d63384;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 0.9em;
+    font-family: "SF Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
+  }
+  pre {
+    background: #1e1e2e;
+    color: #cdd6f4;
+    padding: 16px;
+    border-radius: 8px;
+    overflow-x: auto;
+    font-size: 13px;
+    line-height: 1.5;
+    margin: 12px 0;
+  }
+  pre code {
+    background: transparent;
+    color: inherit;
+    padding: 0;
+    border-radius: 0;
+    font-size: inherit;
+  }
+  blockquote {
+    border-left: 4px solid var(--accent);
+    background: var(--accent-light);
+    padding: 12px 16px;
+    margin: 12px 0;
+    border-radius: 0 6px 6px 0;
+  }
+  blockquote.warn {
+    border-left-color: var(--warn-border);
+    background: var(--warn-bg);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0;
+    font-size: 14px;
+  }
+  th, td {
+    border: 1px solid var(--border);
+    padding: 8px 12px;
+    text-align: left;
+  }
+  th {
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+  }
+  tr:nth-child(even) { background: var(--table-alt); }
+  ul, ol { padding-left: 1.5em; margin: 8px 0; }
+  .toc { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 20px 24px; margin: 20px 0; }
+  .toc h3 { margin-top: 0; }
+  .toc ul { list-style: none; padding-left: 0; }
+  .toc ul ul { padding-left: 1.5em; }
+  .toc a { display: block; padding: 3px 0; }
+  .header { background: linear-gradient(135deg, #0d1b2a, #1b3a5c); color: #fff; padding: 40px 0; text-align: center; }
+  .header h1 { color: #fff; border-bottom: none; font-size: 2em; margin: 0; padding: 0; }
+  .header p { color: #a0b4c8; margin-top: 8px; font-size: 14px; }
+  .footer { text-align: center; padding: 30px 0; color: #9ca3af; font-size: 13px; border-top: 1px solid var(--border); margin-top: 40px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; }
+  .badge-high { background: var(--red-bg); color: #842029; }
+  .badge-med { background: #fff3cd; color: #664d03; }
+  .badge-low { background: var(--accent-light); color: #0a58ca; }
+  .badge-info { background: #e2e3e5; color: #41464b; }
+  .diagram {
+    background: #1e1e2e;
+    color: #cdd6f4;
+    padding: 16px;
+    border-radius: 8px;
+    font-family: "SF Mono", "Fira Code", Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: pre;
+    overflow-x: auto;
+    margin: 12px 0;
+  }
+  @media (max-width: 640px) {
+    .container { padding: 20px 12px 40px; }
+    table { font-size: 12px; }
+    th, td { padding: 4px 6px; }
+  }
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>微舱（MicroCapsule）</h1>
+  <p>平台二次开发与部署指南 v1.1.0</p>
+</div>
+<div class="container">
+
+<div class="toc">
+<h3>目录</h3>
+<ul>
+  <li><a href="#arch">一、系统架构</a>
+    <ul>
+      <li><a href="#arch-overview">1.1 整体架构</a></li>
+      <li><a href="#arch-stack">1.2 核心技术栈</a></li>
+      <li><a href="#arch-dir">1.3 目录结构</a></li>
+      <li><a href="#arch-request">1.4 请求生命周期</a></li>
+    </ul>
+  </li>
+  <li><a href="#setup">二、开发环境搭建</a>
+    <ul>
+      <li><a href="#setup-req">2.1 环境要求</a></li>
+      <li><a href="#setup-install">2.2 安装步骤</a></li>
+      <li><a href="#setup-config">2.3 配置说明</a></li>
+      <li><a href="#setup-verify">2.4 验证开发环境</a></li>
+      <li><a href="#setup-first">2.5 首次启动行为</a></li>
+    </ul>
+  </li>
+  <li><a href="#deploy">三、生产部署</a>
+    <ul>
+      <li><a href="#deploy-prod">3.1 生产启动</a></li>
+      <li><a href="#deploy-supervisor">3.2 Supervisor 配置</a></li>
+      <li><a href="#deploy-dist">3.3 打包分发部署</a></li>
+      <li><a href="#deploy-centos">3.4 CentOS 7 特别说明</a></li>
+    </ul>
+  </li>
+  <li><a href="#db">四、数据库</a>
+    <ul>
+      <li><a href="#db-switch">4.1 数据库切换</a></li>
+      <li><a href="#db-tables">4.2 数据表结构</a></li>
+      <li><a href="#db-migrate">4.3 自动迁移</a></li>
+    </ul>
+  </li>
+  <li><a href="#api">五、API 参考</a>
+    <ul>
+      <li><a href="#api-auth">5.1 认证 API</a></li>
+      <li><a href="#api-apps">5.2 微应用管理 API</a></li>
+      <li><a href="#api-admin">5.3 系统管理 API</a></li>
+      <li><a href="#api-tasks">5.4 定时任务 API</a></li>
+    </ul>
+  </li>
+  <li><a href="#auth">六、认证与授权</a></li>
+  <li><a href="#upgrade">七、平台升级机制</a></li>
+  <li><a href="#logging">八、日志系统</a></li>
+  <li><a href="#security">九、安全</a></li>
+  <li><a href="#dev">十、二次开发</a></li>
+  <li><a href="#faq">十一、常见问题</a></li>
+  <li><a href="#version">十二、版本历史</a></li>
+</ul>
+</div>
+
+<!-- ============ 一、系统架构 ============ -->
+<h2 id="arch">一、系统架构</h2>
+
+<h3 id="arch-overview">1.1 整体架构</h3>
+<p>微舱（MicroCapsule）是一个基于 <strong>FastAPI</strong> 的微应用自动化托管平台，采用反向代理架构：</p>
+
+<div class="diagram">
+                   用户浏览器
+                         │ HTTP/HTTPS
+                         ▼
+              MicroCapsule 主平台
+  ┌──────────────────────────────────────────────┐
+  │               FastAPI（uvicorn）              │
+  │   ┌──────┐  ┌──────┐  ┌────┐  ┌──────────┐  │
+  │   │认证API│  │应用API│  │管理│  │反向代理   │  │
+  │   └──────┘  └──────┘  └────┘  │/app/{id}/*│  │
+  │                                └─────┬─────┘  │
+  └──────────────────────────────────────┼────────┘
+                                         │ 本地转发
+      ┌────────┬────────┬───────┬────────┼───────┬──────────────┐
+      ▼        ▼        ▼       ▼        ▼       ▼              ▼
+  ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐ ┌──────────┐
+  │微应用1│ │微应用2│ │微应用3│ │微应用4│ │微应用5│ │ ... 更多 │
+  │:5000  │ │:5001 │ │:5002 │ │:5003 │ │:5004 │ │          │
+  └──────┘ └──────┘ └──────┘ └──────┘ └──────┘ └──────────┘
+</div>
+
+<h3 id="arch-stack">1.2 核心技术栈</h3>
+<table>
+<tr><th>组件</th><th>技术</th><th>说明</th></tr>
+<tr><td>Web 框架</td><td>FastAPI (0.109+)</td><td>异步高性能框架</td></tr>
+<tr><td>ASGI 服务器</td><td>Uvicorn (0.27+)</td><td>生产级 ASGI 服务</td></tr>
+<tr><td>ORM</td><td>SQLAlchemy 2.0</td><td>异步/同步双模式 ORM</td></tr>
+<tr><td>数据库</td><td>SQLite / MySQL / Oracle</td><td>可平滑切换</td></tr>
+<tr><td>认证</td><td>JWT (python-jose) + bcrypt</td><td>无状态令牌认证</td></tr>
+<tr><td>前端</td><td>原生 JavaScript SPA</td><td>无外部依赖</td></tr>
+<tr><td>沙箱</td><td>子进程 + venv</td><td>进程级隔离</td></tr>
+<tr><td>迁移</td><td>Alembic</td><td>数据库版本控制</td></tr>
+</table>
+
+<h3 id="arch-dir">1.3 目录结构</h3>
+<pre>
+MicroCapsule/
+├── app/                          # 平台主程序
+│   ├── main.py                   # FastAPI 入口（生命周期、路由、反向代理）
+│   ├── config.py                 # 配置管理（config.ini + 自动生成 secret_key）
+│   ├── database.py               # 数据库引擎与会话管理
+│   ├── log_utils.py              # 日志工具（每日轮转、审计日志）
+│   ├── api/                      # REST API 路由
+│   │   ├── auth.py               # 用户认证（注册/登录/改密）
+│   │   ├── apps.py               # 微应用管理 CRUD
+│   │   ├── admin.py              # 系统管理（用户、日志、升级）
+│   │   └── tasks.py              # 定时任务管理
+│   ├── models/                   # SQLAlchemy 数据模型
+│   ├── services/                 # 业务逻辑服务层
+│   └── middleware/               # 中间件
+├── static/                       # 前端静态资源
+├── templates/                    # SPA 入口页面
+├── apps/                         # 已部署的微应用（运行时）
+├── wheels/                       # 离线 Python 依赖
+├── alembic/                      # 数据库迁移脚本
+├── config.ini                    # 平台配置
+└── data/                         # 运行数据目录（自动创建）
+</pre>
+
+<h3 id="arch-request">1.4 请求生命周期</h3>
+<pre>
+浏览器 → FastAPI → 中间件链（Security → ErrorHandler → RequestLog）
+         ├── /api/*        → API 路由（认证 + 权限校验）
+         ├── /app/{id}/*   → 反向代理到微应用
+         ├── /static/*     → 静态文件服务
+         └── /*            → SPA 前端 或 catch_all 路由
+</pre>
+
+<!-- ============ 二、开发环境搭建 ============ -->
+<h2 id="setup">二、开发环境搭建</h2>
+
+<h3 id="setup-req">2.1 环境要求</h3>
+<table>
+<tr><th>项目</th><th>要求</th></tr>
+<tr><td>Python</td><td>&gt;= 3.10</td></tr>
+<tr><td>pip</td><td>&gt;= 21.0</td></tr>
+<tr><td>OpenSSL</td><td>&gt;= 1.1.1</td></tr>
+<tr><td>磁盘</td><td>10 GB</td></tr>
+<tr><td>内存</td><td>4 GB（推荐 8 GB）</td></tr>
+</table>
+
+<h3 id="setup-install">2.2 安装步骤</h3>
+<pre>
+# 1. 创建虚拟环境
+python3 -m venv venv
+source venv/bin/activate
+
+# 2. 安装依赖
+pip install -r requirements.txt
+
+# 3. 创建配置
+cp config.ini.example config.ini
+
+# 4. 启动开发服务器（热重载）
+uvicorn app.main:app --host 0.0.0.0 --port 8080 --reload
+</pre>
+
+<h3 id="setup-config">2.3 配置说明</h3>
+<pre>
+[database]
+connection = sqlite:///./data/platform.db
+
+[platform]
+apps_dir = ./apps
+uploads_dir = ./uploads
+logs_dir = ./logs
+data_dir = ./data
+default_max_memory_mb = 2048
+
+[security]
+static_scan_enabled = true
+
+[server]
+host = 0.0.0.0
+port = 8080
+secret_key =                    # 留空自动生成
+</pre>
+
+<blockquote>
+  <strong>注意</strong>：<code>secret_key</code> 首次启动自动生成并写回 <code>config.ini</code>，请勿篡改，丢失后所有 JWT 令牌将失效。
+</blockquote>
+
+<h3 id="setup-verify">2.4 验证开发环境</h3>
+<pre>
+curl http://localhost:8080/
+tail -f logs/platform.*.log
+</pre>
+
+<h3 id="setup-first">2.5 首次启动行为</h3>
+<ol>
+  <li>创建数据目录（<code>data/</code>、<code>logs/</code>、<code>uploads/</code>、<code>apps/</code>）</li>
+  <li>初始化数据库（自动建表）</li>
+  <li>创建默认管理员账号 <code>admin / admin123</code></li>
+  <li>生成随机 <code>secret_key</code> 并写入 <code>config.ini</code></li>
+  <li>启动定时任务调度器（30 秒轮询）</li>
+  <li>自动恢复之前运行中的微应用</li>
+</ol>
+<blockquote class="warn">&zwj;⚠️ 首次登录后请立即修改默认管理员密码！</blockquote>
+
+<!-- ============ 三、生产部署 ============ -->
+<h2 id="deploy">三、生产部署</h2>
+
+<h3 id="deploy-prod">3.1 生产启动</h3>
+<pre>
+# 直接启动
+uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 2
+
+# 使用 nohup
+nohup uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 2 > app.log 2>&1 &</pre>
+
+<h3 id="deploy-supervisor">3.2 Supervisor 配置示例</h3>
+<pre>
+[program:microcapsule]
+command=/opt/microcapsule/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 2
+directory=/opt/microcapsule
+user=www-data
+autostart=true
+autorestart=true
+stdout_logfile=/opt/microcapsule/logs/supervisor_stdout.log
+stderr_logfile=/opt/microcapsule/logs/supervisor_stderr.log
+environment=PATH="/opt/microcapsule/venv/bin:%(ENV_PATH)s"</pre>
+
+<h3 id="deploy-dist">3.3 打包分发部署</h3>
+<pre>
+# 开发机：打包
+python build_dist.py    # 输出: ../platform_dist.tar.gz
+
+# 目标服务器：解压部署
+tar xzf platform_dist.tar.gz -C /opt/microcapsule
+cd /opt/microcapsule/backend
+python3 -m venv venv && source venv/bin/activate
+pip install --no-index --find-links=./wheels -r requirements.txt
+cp config.ini.example config.ini
+uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 2</pre>
+
+<h3 id="deploy-centos">3.4 CentOS 7 特别说明</h3>
+<pre>
+# 使用预编译 Python 3.10
+tar xzf python310_prebuilt.tar.gz -C /opt/python310
+export PATH=/opt/python310/bin:$PATH
+export LD_LIBRARY_PATH=/opt/python310/lib:$LD_LIBRARY_PATH
+python3 -c "import ssl, bcrypt, cryptography; print('OK')"</pre>
+
+<!-- ============ 四、数据库 ============ -->
+<h2 id="db">四、数据库</h2>
+
+<h3 id="db-switch">4.1 数据库切换</h3>
+<pre>
+# SQLite（默认）
+connection = sqlite:///./data/platform.db
+
+# MySQL
+connection = mysql+pymysql://user:password@host:3306/microcapsule
+
+# Oracle
+connection = oracle+oracledb://user:password@host:1521/service_name</pre>
+
+<h3 id="db-tables">4.2 数据表结构</h3>
+<table>
+<tr><th>表名</th><th>模型类</th><th>说明</th></tr>
+<tr><td><code>users</code></td><td><code>User</code></td><td>用户账号与角色</td></tr>
+<tr><td><code>micro_apps</code></td><td><code>MicroApp</code></td><td>微应用注册表</td></tr>
+<tr><td><code>app_logs</code></td><td><code>AppLog</code></td><td>微应用运行日志</td></tr>
+<tr><td><code>app_upload_records</code></td><td><code>AppUploadRecord</code></td><td>上传历史记录</td></tr>
+<tr><td><code>scheduled_tasks</code></td><td><code>ScheduledTask</code></td><td>定时任务</td></tr>
+<tr><td><code>platform_upgrades</code></td><td><code>PlatformUpgrade</code></td><td>平台升级记录</td></tr>
+</table>
+
+<h3 id="db-migrate">4.3 自动迁移</h3>
+<p>SQLite 默认自动迁移；MySQL/Oracle 使用 Alembic：</p>
+<pre>
+alembic upgrade head
+alembic revision --autogenerate -m "描述"</pre>
+
+<!-- ============ 五、API 参考 ============ -->
+<h2 id="api">五、API 参考</h2>
+
+<h3 id="api-auth">5.1 认证 API</h3>
+<pre>
+# 登录
+POST /api/auth/login
+{"username": "admin", "password": "admin123"}
+
+# 响应
+{
+  "access_token": "eyJ...",
+  "token_type": "bearer",
+  "user": {"id": 1, "username": "admin", "role": "admin"},
+  "require_password_change": false
+}
+</pre>
+
+<h3 id="api-apps">5.2 微应用管理 API</h3>
+<table>
+<tr><th>方法</th><th>路径</th><th>说明</th><th>权限</th></tr>
+<tr><td>GET</td><td><code>/api/apps</code></td><td>应用列表</td><td>登录</td></tr>
+<tr><td>GET</td><td><code>/api/apps/{app_id}</code></td><td>应用详情</td><td>登录</td></tr>
+<tr><td>POST</td><td><code>/api/apps/upload</code></td><td>上传 ZIP 包</td><td>developer+</td></tr>
+<tr><td>POST</td><td><code>/api/apps/{app_id}/start</code></td><td>启动</td><td>developer+</td></tr>
+<tr><td>POST</td><td><code>/api/apps/{app_id}/stop</code></td><td>停止</td><td>developer+</td></tr>
+<tr><td>POST</td><td><code>/api/apps/{app_id}/restart</code></td><td>重启</td><td>developer+</td></tr>
+<tr><td>DELETE</td><td><code>/api/apps/{app_id}</code></td><td>删除</td><td>developer+</td></tr>
+<tr><td>GET</td><td><code>/api/apps/{app_id}/logs</code></td><td>运行日志</td><td>developer+</td></tr>
+<tr><td>GET</td><td><code>/api/apps/{app_id}/status</code></td><td>状态查询</td><td>developer+</td></tr>
+<tr><td>PUT</td><td><code>/api/apps/{app_id}/env</code></td><td>更新环境变量</td><td>developer+</td></tr>
+<tr><td>PUT</td><td><code>/api/apps/{app_id}/config</code></td><td>更新运行时配置</td><td>developer+</td></tr>
+<tr><td>POST</td><td><code>/api/apps/{app_id}/scan</code></td><td>静态代码扫描</td><td>developer+</td></tr>
+</table>
+
+<h3 id="api-admin">5.3 系统管理 API（admin 专属）</h3>
+<table>
+<tr><th>方法</th><th>路径</th><th>说明</th></tr>
+<tr><td>GET</td><td><code>/api/admin/users</code></td><td>用户列表</td></tr>
+<tr><td>POST</td><td><code>/api/admin/users</code></td><td>创建用户</td></tr>
+<tr><td>PUT</td><td><code>/api/admin/users/{user_id}</code></td><td>修改用户</td></tr>
+<tr><td>DELETE</td><td><code>/api/admin/users/{user_id}</code></td><td>删除用户</td></tr>
+<tr><td>GET</td><td><code>/api/admin/stats</code></td><td>系统统计</td></tr>
+<tr><td>POST</td><td><code>/api/admin/restart</code></td><td>重启服务</td></tr>
+<tr><td>POST</td><td><code>/api/admin/upgrade/upload</code></td><td>上传升级包</td></tr>
+<tr><td>POST</td><td><code>/api/admin/upgrade/backup</code></td><td>手动备份</td></tr>
+<tr><td>POST</td><td><code>/api/admin/upgrade/rollback</code></td><td>回滚到快照</td></tr>
+<tr><td>GET</td><td><code>/api/admin/audit-logs</code></td><td>审计日志</td></tr>
+</table>
+
+<h3 id="api-tasks">5.4 定时任务 API</h3>
+<table>
+<tr><th>方法</th><th>路径</th><th>说明</th><th>权限</th></tr>
+<tr><td>GET</td><td><code>/api/tasks</code></td><td>任务列表</td><td>developer+</td></tr>
+<tr><td>POST</td><td><code>/api/tasks</code></td><td>创建任务</td><td>developer+</td></tr>
+<tr><td>PUT</td><td><code>/api/tasks/{task_id}</code></td><td>更新任务</td><td>developer+</td></tr>
+<tr><td>DELETE</td><td><code>/api/tasks/{task_id}</code></td><td>删除任务</td><td>developer+</td></tr>
+<tr><td>POST</td><td><code>/api/tasks/{task_id}/toggle</code></td><td>启用/禁用</td><td>developer+</td></tr>
+</table>
+
+<!-- ============ 六、认证与授权 ============ -->
+<h2 id="auth">六、认证与授权</h2>
+<p>JWT 令牌使用 HS256 算法，有效期 24 小时。</p>
+
+<table>
+<tr><th>权限</th><th>user</th><th>developer</th><th>admin</th></tr>
+<tr><td>浏览应用市场</td><td>✓</td><td>✓</td><td>✓</td></tr>
+<tr><td>查看日志</td><td>✓</td><td>仅自有</td><td>✓</td></tr>
+<tr><td>上传应用</td><td>✗</td><td>✓</td><td>✓</td></tr>
+<tr><td>启动/停止</td><td>✗</td><td>仅自有</td><td>✓</td></tr>
+<tr><td>更新/删除</td><td>✗</td><td>仅自有</td><td>✓</td></tr>
+<tr><td>系统管理</td><td>✗</td><td>✗</td><td>✓</td></tr>
+</table>
+
+<!-- ============ 七、平台升级机制 ============ -->
+<h2 id="upgrade">七、平台升级机制</h2>
+<p>管理员上传升级包后，平台自动备份被覆盖的文件、创建项目快照（最多 9 个），并支持从快照回滚。</p>
+<pre>
+管理员上传升级包 → 自动备份 → 解压覆盖 → 创建快照 → 可选重启</pre>
+
+<!-- ============ 八、日志系统 ============ -->
+<h2 id="logging">八、日志系统</h2>
+<table>
+<tr><th>日志类型</th><th>文件名格式</th><th>内容</th></tr>
+<tr><td>平台日志</td><td><code>platform.YYYY-MM-DD.log</code></td><td>平台运行状态</td></tr>
+<tr><td>审计日志</td><td><code>audit.YYYY-MM-DD.log</code></td><td>用户操作审计</td></tr>
+<tr><td>应用日志</td><td><code>{app_id}.YYYY-MM-DD.log</code></td><td>微应用 stdout/stderr</td></tr>
+<tr><td>数据库日志</td><td><code>app_logs</code> 表</td><td>微应用批量日志</td></tr>
+</table>
+
+<!-- ============ 九、安全 ============ -->
+<h2 id="security">九、安全</h2>
+<p>平台提供多层安全防护：</p>
+<ul>
+  <li><strong>安全中间件</strong>：自动拦截扫描器探测（.php, .env, wp-admin 等）</li>
+  <li><strong>AST 静态扫描</strong>：上传微应用时检测高风险调用（<code>os.system</code>、<code>eval</code> 等）</li>
+  <li><strong>沙箱隔离</strong>：独立 venv + 独立端口 + 子进程隔离</li>
+  <li><strong>路径穿越防护</strong>：ZIP 解压时过滤危险路径</li>
+  <li><strong>无操作超时</strong>：15 分钟自动登出</li>
+</ul>
+
+<!-- ============ 十、二次开发 ============ -->
+<h2 id="dev">十、二次开发</h2>
+
+<h3>10.1 添加新的 API 路由</h3>
+<pre>
+# app/api/example.py
+from fastapi import APIRouter, Depends
+from app.services.auth import get_current_user
+
+router = APIRouter(prefix="/api/example", tags=["示例"])
+
+@router.get("/hello")
+def hello(user = Depends(get_current_user)):
+    return {"message": f"Hello, {user.username}!"}
+</pre>
+<p>在 <code>app/main.py</code> 中注册：<code>app.include_router(example_router)</code></p>
+
+<h3>10.2 反向代理机制（关键）</h3>
+<p>代理 URL 重写规则：</p>
+<ol>
+  <li><code>href="/xxx"</code> → <code>href="/app/{app_id}/xxx"</code></li>
+  <li><code>src="/xxx"</code> → <code>src="/app/{app_id}/xxx"</code></li>
+  <li><code>action="/xxx"</code> → <code>action="/app/{app_id}/xxx"</code></li>
+  <li>注入 <code>&lt;base href="/app/{app_id}/"&gt;</code> 标签</li>
+</ol>
+<blockquote class="warn">
+  ⚠️ <strong>关键限制</strong>：URL 重写不覆盖 <code>&lt;script&gt;</code> 标签内的 JavaScript 字符串。<code>&lt;base&gt;</code> 标签对以 <code>/</code> 开头的绝对路径不生效。微应用前端应始终使用<strong>相对路径</strong>（无前导 <code>/</code>）。
+</blockquote>
+
+<!-- ============ 十一、常见问题 ============ -->
+<h2 id="faq">十一、常见问题</h2>
+<table>
+<tr><th>问题</th><th>原因</th><th>解决</th></tr>
+<tr><td>端口被占用</td><td>端口冲突</td><td><code>lsof -i :8080</code> 查占用进程</td></tr>
+<tr><td>微应用访问不到</td><td>未运行</td><td>检查 <code>GET /api/apps/{app_id}/status</code></td></tr>
+<tr><td>JWT 令牌失效</td><td>密码已修改</td><td>重新登录</td></tr>
+<tr><td>上传 ZIP 被拒绝</td><td>HIGH 风险代码</td><td>修改代码消除高危调用</td></tr>
+<tr><td>上传文件报 JSON 错误</td><td>JS 绝对路径 URL</td><td>改为相对路径（去掉前导 <code>/</code>）</td></tr>
+<tr><td>忘记管理员密码</td><td>—</td><td>运行数据库重置脚本</td></tr>
+</table>
+
+<!-- ============ 十二、版本历史 ============ -->
+<h2 id="version">十二、版本历史</h2>
+<table>
+<tr><th>版本</th><th>日期</th><th>变更</th></tr>
+<tr><td>1.1.0</td><td>—</td><td>新增升级管理、审计日志、自动迁移列</td></tr>
+<tr><td>1.0.0</td><td>—</td><td>初始版本：核心微应用托管功能</td></tr>
+</table>
+
+<div class="footer">
+  微舱（MicroCapsule）— 面向企业内网隔离环境的微应用自动化托管与调度平台<br>
+  文档生成日期：2026-07-29 | 版本 1.1.0
+</div>
+
+</div>
+</body>
+</html>

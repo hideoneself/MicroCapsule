@@ -1,0 +1,10 @@
+[Unit]
+Description=Recover and drain the MicroCapsule update queue
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=60s
+Unit=microcapsule-updater.service
+
+[Install]
+WantedBy=timers.target

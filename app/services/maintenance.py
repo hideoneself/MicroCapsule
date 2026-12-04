@@ -1,0 +1,160 @@
+"""Periodic disk enforcement and bounded service recovery (single worker)."""
+import datetime
+import logging
+from dataclasses import replace
+from pathlib import Path
+import threading
+from sqlalchemy import and_, delete, or_, select
+from app.config import settings
+from app.database import SessionLocal, utcnow
+from app.models.app import MicroApp, AppLog
+from app.models.auth_session import AuthSession
+from app.services.operations import directory_bytes, serialized_app
+from app.services.app_presentation import public_runtime_error
+from app.services.app_audit import audit_app
+from app.services.login_security import SecurityPolicy, prune_login_security
+
+_stop = threading.Event()
+_thread = None
+logger = logging.getLogger(__name__)
+
+
+def is_running() -> bool:
+    return _thread is not None and _thread.is_alive()
+
+
+def _utc(value):
+    current = value or utcnow()
+    if current.tzinfo is None:
+        return current.replace(tzinfo=datetime.timezone.utc)
+    return current.astimezone(datetime.timezone.utc)
+
+
+def _session_prune_condition(cutoff):
+    """Eligibility repeated at DELETE time to avoid deleting newly active rows."""
+    return or_(
+        and_(
+            AuthSession.revoked_at.is_not(None),
+            AuthSession.revoked_at < cutoff,
+            AuthSession.last_seen_at < cutoff,
+        ),
+        and_(
+            AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at < cutoff,
+        ),
+    )
+
+
+def _delete_auth_session_candidates(db, session_ids, cutoff):
+    if not session_ids:
+        return 0
+    result = db.execute(
+        delete(AuthSession).where(
+            AuthSession.session_id.in_(session_ids),
+            _session_prune_condition(cutoff),
+        ).execution_options(synchronize_session=False)
+    )
+    return result.rowcount or 0
+
+
+def prune_authentication_state(db, policy, now=None):
+    """Delete one shared bounded batch of old sessions and login state."""
+    current = _utc(now)
+    cutoff = current - datetime.timedelta(seconds=policy.retention_seconds)
+    session_ids = list(db.scalars(
+        select(AuthSession.session_id)
+        .where(_session_prune_condition(cutoff))
+        .order_by(AuthSession.expires_at, AuthSession.session_id)
+        .limit(policy.prune_batch_size)
+    ))
+    deleted = _delete_auth_session_candidates(db, session_ids, cutoff)
+    remaining = max(0, policy.prune_batch_size - deleted)
+    if remaining:
+        deleted += prune_login_security(
+            db, replace(policy, prune_batch_size=remaining), current
+        )
+    return deleted
+
+
+def maintain_authentication_state(db, now=None):
+    """Commit one bounded authentication cleanup, rolling back safely on error."""
+    try:
+        deleted = prune_authentication_state(
+            db, SecurityPolicy.from_settings(settings), _utc(now)
+        )
+        db.commit()
+        return deleted
+    except Exception:
+        db.rollback()
+        logger.error("Authentication maintenance failed code=auth_state_prune_failed")
+        return 0
+
+
+@serialized_app
+def maintain_app(row, db):
+    from app.services.app_lifecycle import stop_app_runtime, start_app_runtime
+    from app.services.sandbox import is_app_starting
+    if _stop.is_set() or is_app_starting(row.app_id):
+        return
+    used = directory_bytes(Path(settings.apps_dir, row.app_id))
+    if used > row.max_disk_mb*1048576:
+        if row.status == 'running':
+            stop_app_runtime(row, db)
+        row.status = 'error'
+        row.last_error = '应用目录超过磁盘上限；清理后手动启动'
+        row.restart_count = row.restart_limit
+        db.commit()
+        return
+    if row.status == 'error' and row.execution_mode == 'service' and row.restart_count < row.restart_limit:
+        row.restart_count += 1
+        db.commit()
+        try:
+            start_app_runtime(row, db)
+            audit_app(0, row.app_id, 'runtime_recover', 'success')
+        except Exception as error:
+            db.rollback()
+            logger.warning('应用恢复失败 code=%s', public_runtime_error(error))
+            audit_app(0, row.app_id, 'runtime_recover', 'failure')
+
+
+def poll():
+    with SessionLocal() as db:
+        for row in db.query(MicroApp).filter(MicroApp.runtime_type == 'python').all():
+            if _stop.is_set():
+                return
+            maintain_app(row, db)
+        cutoff = utcnow() - datetime.timedelta(days=settings.log_backup_days or 15)
+        # Bounded deletion avoids a long SQLite write lock.
+        ids = [r[0] for r in db.query(AppLog.id).filter(AppLog.created_at < cutoff).limit(1000).all()]
+        if ids:
+            db.query(AppLog).filter(AppLog.id.in_(ids)).delete(synchronize_session=False)
+            db.commit()
+        # Authentication cleanup owns its transaction and contains failures so
+        # archive/log cleanup below continues even when the database prune fails.
+        maintain_authentication_state(db)
+    # Uploaded archives are transient; never remove application data or backups.
+    cutoff_time = (datetime.datetime.now()-datetime.timedelta(days=7)).timestamp()
+    for path in Path(settings.uploads_dir).glob('*.zip'):
+        if not path.is_symlink() and path.is_file() and path.stat().st_mtime < cutoff_time:
+            path.unlink(missing_ok=True)
+    from app.main import _cleanup_old_logs
+    _cleanup_old_logs()
+
+
+def _loop():
+    while not _stop.wait(30):
+        try: poll()
+        except Exception: logger.error('Maintenance failed code=runtime_operation_failed')
+
+
+def start():
+    global _thread
+    if _thread and _thread.is_alive(): return
+    _stop.clear()
+    _thread = threading.Thread(target=_loop, daemon=True, name='app-maintenance')
+    _thread.start()
+
+
+def stop():
+    _stop.set()
+    if _thread: _thread.join(timeout=2)
