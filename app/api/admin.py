@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.config import persist_security_policy, security_policy_values, settings
+from app.config import persist_login_access_rules, persist_security_policy, security_policy_values, settings
 from app.services.log_presentation import public_log_text, public_log_line
 from app.services.system_cpu import system_cpu
 import os, glob, stat
@@ -20,8 +20,10 @@ from app.models.user import User
 from app.models.app import MicroApp, AppAccessGrant, AppLaunchTicket
 from app.services.app_access import explicit_permission, lock_permission_apps
 from app.services.app_audit import audit_permission
+from app.services.login_access import EMPTY_LOGIN_ACCESS_RULES, LoginAccessRules, MAX_RULES_PER_LIST
 from app.services.auth import (
     get_current_user,
+    get_client_ip,
     require_permission,
     require_password_changed,
     validate_password,
@@ -119,6 +121,14 @@ class SecurityPolicyUpdate(SecurityPolicyResponse):
     model_config = {"extra": "forbid"}
 
 
+class LoginAccessUpdate(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    ip_blacklist: list[str] = Field(max_length=MAX_RULES_PER_LIST)
+    ip_whitelist: list[str] = Field(max_length=MAX_RULES_PER_LIST)
+    account_blacklist: list[str] = Field(max_length=MAX_RULES_PER_LIST)
+    account_whitelist: list[str] = Field(max_length=MAX_RULES_PER_LIST)
+
+
 def _session_utc_iso(value):
     if value is None:
         return None
@@ -189,6 +199,36 @@ def update_security_policy(
         "actor=%s action=security_policy_update result=success", user.id
     )
     return result
+
+
+@router.get("/login-access")
+def get_login_access(
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    return getattr(settings, "login_access_rules", EMPTY_LOGIN_ACCESS_RULES)
+
+
+@router.put("/login-access")
+def update_login_access(
+    req: LoginAccessUpdate,
+    request: Request,
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    try:
+        rules = LoginAccessRules(**req.model_dump())
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    if not rules.allows(get_client_ip(request), user.username):
+        raise HTTPException(400, "这组规则会阻止当前管理员重新登录，请检查当前账号和来源 IP")
+    try:
+        persist_login_access_rules(rules, settings)
+    except (OSError, RuntimeError):
+        audit_logger.warning("actor=%s action=login_access_update result=failure", user.id)
+        raise HTTPException(500, "登录名单保存失败") from None
+    audit_logger.info("actor=%s action=login_access_update result=success", user.id)
+    return rules
 
 
 async def _permission_batch(user_id: int, request: Request, user: User = Depends(require_password_changed)):

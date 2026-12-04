@@ -6,7 +6,9 @@
 """
 import configparser
 from contextlib import closing
+from dataclasses import asdict
 import ipaddress
+import json
 import os
 import re
 import secrets
@@ -16,6 +18,8 @@ import tempfile
 import threading
 from pathlib import Path
 from typing import Optional
+
+from app.services.login_access import LoginAccessRules
 
 
 SECURITY_POLICY_FIELDS = {
@@ -64,54 +68,63 @@ def _copy_config(parser):
     return copied
 
 
+def _persist_security_section(section, values, target_settings, runtime_values):
+    if os.environ.get("MICROCAPSULE_SCHEMA_PREPARED") == "1":
+        raise RuntimeError("prepared deployment configuration is read-only")
+    with _security_policy_write_lock:
+        updated = _copy_config(target_settings._config)
+        if not updated.has_section(section):
+            updated.add_section(section)
+        for key, value in values.items():
+            updated.set(section, key, value)
+        _replace_config_file(Path(target_settings._config_file), updated)
+        target_settings._config = updated
+        for attribute, value in runtime_values.items():
+            setattr(target_settings, attribute, value)
+
+
+def _replace_config_file(config_path, updated):
+    temp_name = None
+    try:
+        mode = stat.S_IMODE(config_path.stat().st_mode) if config_path.exists() else 0o600
+        descriptor, temp_name = tempfile.mkstemp(
+            prefix=f".{config_path.name}.", suffix=".tmp", dir=str(config_path.parent)
+        )
+        os.fchmod(descriptor, mode)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            updated.write(output)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temp_name, config_path)
+        temp_name = None
+        try:
+            directory_fd = os.open(config_path.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        except OSError:
+            # The rename is already atomic and durable file data was flushed.
+            pass
+    finally:
+        if temp_name is not None:
+            try:
+                os.unlink(temp_name)
+            except FileNotFoundError:
+                pass
+
 def persist_security_policy(values, target_settings):
     """Atomically persist and immediately activate a complete security policy."""
     policy = validate_security_policy_values(values)
-    if os.environ.get("MICROCAPSULE_SCHEMA_PREPARED") == "1":
-        raise RuntimeError("prepared deployment configuration is read-only")
-    config_path = Path(target_settings._config_file)
-    with _security_policy_write_lock:
-        updated = _copy_config(target_settings._config)
-        if not updated.has_section("security"):
-            updated.add_section("security")
-        for public_name, value in policy.items():
-            config_key = SECURITY_POLICY_FIELDS[public_name][0]
-            updated.set("security", config_key, str(value))
+    keys = {SECURITY_POLICY_FIELDS[name][0]: str(value) for name, value in policy.items()}
+    attrs = {SECURITY_POLICY_FIELDS[name][1]: value for name, value in policy.items()}
+    _persist_security_section("security", keys, target_settings, attrs)
+    return dict(policy)
 
-        temp_name = None
-        try:
-            mode = stat.S_IMODE(config_path.stat().st_mode) if config_path.exists() else 0o600
-            descriptor, temp_name = tempfile.mkstemp(
-                prefix=f".{config_path.name}.", suffix=".tmp", dir=str(config_path.parent)
-            )
-            os.fchmod(descriptor, mode)
-            with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-                updated.write(output)
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temp_name, config_path)
-            temp_name = None
-            try:
-                directory_fd = os.open(config_path.parent, os.O_RDONLY)
-                try:
-                    os.fsync(directory_fd)
-                finally:
-                    os.close(directory_fd)
-            except OSError:
-                # The rename is already atomic and durable file data was flushed.
-                pass
-        finally:
-            if temp_name is not None:
-                try:
-                    os.unlink(temp_name)
-                except FileNotFoundError:
-                    pass
 
-        # Runtime state changes only after the new file is atomically installed.
-        target_settings._config = updated
-        for public_name, value in policy.items():
-            setattr(target_settings, SECURITY_POLICY_FIELDS[public_name][1], value)
-        return dict(policy)
+def persist_login_access_rules(rules: LoginAccessRules, target_settings):
+    values = {key: json.dumps(value) for key, value in asdict(rules).items()}
+    _persist_security_section("login_access", values, target_settings, {"login_access_rules": rules})
 
 
 # Kept in sync with the standalone host recovery tool and shipped ORM models by tests.
@@ -373,6 +386,10 @@ class Settings:
             if not lower <= getattr(self, name) <= upper:
                 raise ValueError(f"{name} must be between {lower} and {upper}")
         validate_security_policy_values(security_policy_values(self))
+        self.login_access_rules = LoginAccessRules(**{
+            key: json.loads(self._config.get("login_access", key, fallback="[]"))
+            for key in LoginAccessRules.__dataclass_fields__
+        })
 
         # --- 服务 ---
         self.host: str = self._config.get("server", "host", fallback="0.0.0.0")

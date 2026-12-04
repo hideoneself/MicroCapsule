@@ -307,6 +307,21 @@
                     </form>
                     <p id="security-policy-status" class="security-policy-status" role="status" aria-live="polite" aria-atomic="true"></p>
                 </section>
+                <section class="security-policy-card" aria-labelledby="login-access-title">
+                    <div class="security-policy-heading">
+                        <h2 id="login-access-title">登录黑名单与白名单</h2>
+                        <button type="button" class="btn btn-sm" id="btn-login-access-reload">重新加载</button>
+                    </div>
+                    <p class="session-help">每行填写一条，支持单个 IPv4、IPv6 地址或账号。黑名单优先。某类白名单为空时，该类不限制。IP 和账号白名单均有条目时，登录需要同时匹配两份名单。规则用于新登录和注册，已登录设备可在用户管理中强制退出。</p>
+                    <form id="login-access-form" class="security-policy-grid login-access-grid">
+                        <label>IP 黑名单<textarea name="ip_blacklist" rows="4" maxlength="6500" spellcheck="false"></textarea></label>
+                        <label>IP 白名单<textarea name="ip_whitelist" rows="4" maxlength="6500" spellcheck="false"></textarea></label>
+                        <label>账号黑名单<textarea name="account_blacklist" rows="4" maxlength="6500" spellcheck="false"></textarea></label>
+                        <label>账号白名单<textarea name="account_whitelist" rows="4" maxlength="6500" spellcheck="false"></textarea></label>
+                        <div class="security-policy-actions"><button type="submit" class="btn btn-primary" id="btn-login-access-save" disabled>保存登录名单</button></div>
+                    </form>
+                    <p id="login-access-status" class="security-policy-status" role="status" aria-live="polite"></p>
+                </section>
             </section>
 
             <section class="page" id="page-tasks">

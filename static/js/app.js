@@ -733,6 +733,7 @@
                 break;
             case "admin-security":
                 loadSecurityPolicy();
+                loadLoginAccess();
                 break;
             case "tasks":
                 loadTasks();
@@ -2589,6 +2590,56 @@ function formatTime(iso) {
         try{const result=await api('PUT','/admin/security-policy',payload,policyController.signal,token);if(version!==policyRequestVersion||token!==state.token||userId!==state.user?.id)return;setPolicyForm(result);status.textContent='安全策略已保存并立即生效';}
         catch(err){if(version===policyRequestVersion&&token===state.token&&err.name!=='AbortError')status.textContent='保存失败：'+err.message;}finally{if(version===policyRequestVersion)button.disabled=false;}
     }
+
+    const LOGIN_ACCESS_FIELDS = ['ip_blacklist', 'ip_whitelist', 'account_blacklist', 'account_whitelist'];
+
+    async function editLoginAccess(event) {
+        event?.preventDefault();
+        if (state.user?.role !== 'admin' || state.currentPage !== 'admin-security') return;
+        const isCurrent = currentView();
+        const form = document.getElementById('login-access-form');
+        const save = document.getElementById('btn-login-access-save');
+        const reload = document.getElementById('btn-login-access-reload');
+        const status = document.getElementById('login-access-status');
+        const saving = event?.type === 'submit';
+        if (saving && save.disabled) return;
+
+        let payload = null;
+        if (saving) {
+            payload = Object.fromEntries(LOGIN_ACCESS_FIELDS.map(key => [
+                key, form.elements.namedItem(key).value.split(/\r?\n/).map(value => value.trim()).filter(Boolean),
+            ]));
+            if (Object.values(payload).some(values => values.length > 100)) {
+                status.textContent = '每份名单最多填写 100 条';
+                return;
+            }
+        }
+
+        save.disabled = true;
+        reload.disabled = true;
+        status.textContent = saving ? '正在保存登录名单…' : '正在加载登录名单…';
+        let allowSave = saving;
+        try {
+            const rules = await api(saving ? 'PUT' : 'GET', '/admin/login-access', payload);
+            if (!isCurrent()) return;
+            for (const key of LOGIN_ACCESS_FIELDS) {
+                form.elements.namedItem(key).value = rules[key].join('\n');
+            }
+            allowSave = true;
+            status.textContent = saving ? '登录名单已保存并立即生效' : '';
+        } catch (error) {
+            if (isCurrent()) status.textContent = (saving ? '保存失败：' : '加载失败：') + error.message;
+        } finally {
+            if (isCurrent()) {
+                save.disabled = !allowSave;
+                reload.disabled = false;
+            }
+        }
+    }
+
+    function loadLoginAccess() {
+        return editLoginAccess();
+    }
     // End session management
 
     function escapeHtml(str) {
@@ -2904,6 +2955,8 @@ function formatTime(iso) {
     document.getElementById('admin-session-dialog').addEventListener('cancel', event => { event.preventDefault(); closeAdminSessionDialog(); });
     document.getElementById('security-policy-form').addEventListener('submit', saveSecurityPolicy);
     document.getElementById('btn-security-policy-reload').addEventListener('click', loadSecurityPolicy);
+    document.getElementById('login-access-form').addEventListener('submit', editLoginAccess);
+    document.getElementById('btn-login-access-reload').addEventListener('click', loadLoginAccess);
     window.addEventListener('pagehide', stopDashboardResources);
     window.addEventListener('pageshow', event => {
         if (event.persisted && reconcileSession() && checkIdleDeadline() && dashboardIsCurrent(dashboardGeneration))

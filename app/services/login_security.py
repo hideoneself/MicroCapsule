@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime
 import ipaddress
-import re
 from dataclasses import dataclass
 
 from sqlalchemy import case, delete, or_, select, update
@@ -13,10 +12,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.auth_session import AccountLoginSecurity, IpLoginWindow
+from app.services.login_access import normalize_username
 
 
 UTC = datetime.timezone.utc
-_USERNAME_KEY = re.compile(r"^[A-Za-z0-9_]{3,32}$")
 
 
 def _utc(value: datetime.datetime | None = None) -> datetime.datetime:
@@ -24,16 +23,6 @@ def _utc(value: datetime.datetime | None = None) -> datetime.datetime:
     if current.tzinfo is None:
         return current.replace(tzinfo=UTC)
     return current.astimezone(UTC)
-
-
-def normalize_username(username: object) -> str:
-    """Return the bounded key used by the platform's ASCII username policy."""
-    if not isinstance(username, str):
-        raise ValueError("invalid username")
-    candidate = username.strip()
-    if not _USERNAME_KEY.fullmatch(candidate):
-        raise ValueError("invalid username")
-    return candidate.lower()
 
 
 def normalize_client_ip(client_ip: object) -> str:

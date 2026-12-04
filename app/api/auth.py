@@ -25,6 +25,7 @@ from app.services.auth import (
 )
 from app.models.auth_session import AuthSession
 from app.services.sessions import create_session, revoke_session, revoke_user_sessions
+from app.services.login_access import EMPTY_LOGIN_ACCESS_RULES
 from app.services.login_security import (
     SecurityPolicy,
     check_login_allowed,
@@ -148,6 +149,9 @@ def _issue_platform_token(db: Session, user: User, request: Request) -> str:
 def register(req: RegisterRequest, request: Request, db: Session = Depends(get_db)):
     """注册新用户（开放注册仅允许 user 角色）"""
     ip = get_client_ip(request)
+    if not getattr(settings, "login_access_rules", EMPTY_LOGIN_ACCESS_RULES).allows(ip, req.username):
+        audit_logger.info("action=register result=failed reason=login_access_rules")
+        raise HTTPException(status_code=403, detail="当前来源或账号不允许注册")
 
     # 注册限流（按 IP），防止批量注册
     rate_key = f"register:{ip}"
@@ -220,8 +224,12 @@ def register(req: RegisterRequest, request: Request, db: Session = Depends(get_d
 def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
     """用户登录"""
     policy = login_security_policy or SecurityPolicy.from_settings(settings)
+    client_ip = get_client_ip(request)
+    if not getattr(settings, "login_access_rules", EMPTY_LOGIN_ACCESS_RULES).allows(client_ip, req.username):
+        audit_logger.info("action=login result=failed reason=login_access_rules")
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
     try:
-        ip = normalize_client_ip(get_client_ip(request))
+        ip = normalize_client_ip(client_ip)
     except ValueError:
         # A malformed trusted-proxy value must fail closed into one bounded bucket.
         ip = "0.0.0.0"
