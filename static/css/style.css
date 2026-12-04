@@ -1085,7 +1085,7 @@ code {
 .security-policy-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
 .security-policy-grid label { display: grid; gap: 6px; color: var(--text-secondary); font-size: 12px; }
 .security-policy-grid :is(input,textarea) { width: 100%; padding: 9px 10px; border: 1px solid var(--border-color); border-radius: var(--radius); background: var(--navy-900); color: var(--text-primary); font: inherit; font-variant-numeric: tabular-nums; }
-.login-access-grid { grid-template-columns: repeat(2,minmax(0,1fr)); margin-top: 16px; }
+.login-access-grid { grid-template-columns: repeat(4,minmax(0,1fr)); margin-top: 16px; }
 .login-access-grid textarea { resize: vertical; }
 .security-policy-actions { grid-column: 1/-1; }
 .security-policy-status { min-height: 24px; margin-top: 10px; }
