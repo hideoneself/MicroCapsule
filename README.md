@@ -1,5 +1,7 @@
 # 微舱（MicroCapsule）离线微应用托管平台
 
+当前正式版：[v1.5.4](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.5.4)。默认分支 `main` 已同步该版本的程序源码，源码版本见 [VERSION](VERSION)。
+
 面向企业内网隔离环境的微应用自动化托管与调度平台，支持微应用的
 上传、静态扫描、沙箱运行、定时调度、日志审计与平台在线升级。
 
@@ -46,11 +48,10 @@ Docker 版将平台、受限运行代理和每个微应用分离运行，支持�
 机器安装 `python3-venv`，准备 Python 依赖，再构建部署包。内网目标机另需匹配版本的 `bubblewrap` 及系统依赖：
 
 ```bash
-cd backend
 bash prepare_offline_env.sh
 # 将准备好的源码和 wheels 转交断网签名机，以下命令在签名机运行
 SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)" python3 build_dist.py \
-  --version 1.4.0 --commit "$(git rev-parse HEAD)" \
+  --version "$(cat VERSION)" --commit "$(git rev-parse HEAD)" \
   --key-id prod-1 --signing-key /离线密钥目录/release.key
 ```
 
