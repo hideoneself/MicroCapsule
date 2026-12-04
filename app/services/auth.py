@@ -3,11 +3,12 @@
 
 提供 JWT token 生成/验证、密码哈希、角色权限校验。
 """
+import ipaddress
 import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 from jose import JWTError, jwt
 from fastapi import Depends, HTTPException, Request, status
@@ -17,6 +18,9 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.models.user import User
+
+if TYPE_CHECKING:
+    from app.models.auth_session import AuthSession
 
 # HTTP Bearer token 安全方案
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -108,20 +112,43 @@ PERMISSIONS = {
 }
 
 
-def create_access_token(user: User, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(user: User, session: "AuthSession") -> str:
     """创建 JWT 访问令牌"""
     to_encode = {
+        "typ": "platform",
+        "authv": 2,
         "sub": str(user.id),
         "username": user.username,
         "role": user.role,
         "pwdv": user.password_version or 1,
+        "sid": session.session_id,
     }
-    if expires_delta:
-        expire = datetime.now(timezone.utc) + expires_delta
-    else:
-        expire = datetime.now(timezone.utc) + timedelta(hours=24)
+    expire = session.expires_at
+    if expire.tzinfo is None:
+        expire = expire.replace(tzinfo=timezone.utc)
     to_encode["exp"] = expire
     return jwt.encode(to_encode, settings.secret_key, algorithm="HS256")
+
+
+def _authentication_error() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="无效的认证凭据",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _decode_platform_token(token: str) -> Optional[dict]:
+    try:
+        payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+        if payload.get("typ") != "platform" or payload.get("authv") != 2:
+            return None
+        if not isinstance(payload.get("sid"), str):
+            return None
+        int(payload.get("sub"))
+        return payload
+    except (JWTError, TypeError, ValueError):
+        return None
 
 
 def get_current_user(
@@ -130,49 +157,45 @@ def get_current_user(
 ) -> User:
     """从 JWT 令牌解析并获取当前用户"""
     if credentials is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="未提供认证凭据",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    token = credentials.credentials
-    try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
-        user_id: str = payload.get("sub")
-        if user_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="无效的令牌"
-            )
-        if payload.get("typ") == APP_TOKEN_TYP:
-            # 应用代理令牌不能用于平台 API
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="无效的令牌"
-            )
-    except JWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="无效的令牌"
-        )
-
-    try:
-        user_id_int = int(user_id)
-    except (TypeError, ValueError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="无效的令牌"
-        )
+        raise _authentication_error()
+    payload = _decode_platform_token(credentials.credentials)
+    if payload is None:
+        raise _authentication_error()
+    user_id_int = int(payload["sub"])
 
     user = db.query(User).filter(User.id == user_id_int).first()
     if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="用户不存在"
-        )
-    # 密码已变更/重置后，旧令牌立即失效
-    if (user.password_version or 1) != payload.get("pwdv", 1):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="登录状态已失效，请重新登录",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise _authentication_error()
+    from app.services.sessions import touch_session, validate_session
+
+    session = validate_session(db, payload["sid"], user)
+    if session is None or (user.password_version or 1) != payload.get("pwdv"):
+        raise _authentication_error()
+    if touch_session(db, session):
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
     return user
+
+
+def get_current_auth_session(
+    user: User = Depends(get_current_user),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> "AuthSession":
+    """Return the already-authenticated request's persisted session."""
+    if credentials is None:
+        raise _authentication_error()
+    payload = _decode_platform_token(credentials.credentials)
+    if payload is None:
+        raise _authentication_error()
+    from app.models.auth_session import AuthSession
+
+    session = db.get(AuthSession, payload["sid"])
+    if session is None or session.user_id != user.id or session.revoked_at is not None:
+        raise _authentication_error()
+    return session
 
 
 def check_permission(user: User, permission: str, owner_id: Optional[int] = None) -> bool:
@@ -253,27 +276,37 @@ def get_user_info_from_token(token: str) -> Optional[dict]:
     解析单个 JWT 为用户信息 dict，校验签名与密码版本；无效/应用令牌返回 None。
     """
     try:
-        payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
-        if payload.get("typ") == APP_TOKEN_TYP:
-            return None  # 应用代理令牌不视为平台身份
-        user_id = int(payload.get("sub", 0))
-        # 校验密码版本，确保改密后的旧令牌不再被认可
+        payload = _decode_platform_token(token)
+        if payload is None:
+            return None
+        user_id = int(payload["sub"])
         from app.database import SessionLocal
-        session = SessionLocal()
+        from app.services.sessions import touch_session, validate_session
+        db = SessionLocal()
         try:
-            user = session.query(User).filter(User.id == user_id).first()
-            if user is None or (user.password_version or 1) != payload.get("pwdv", 1):
+            user = db.query(User).filter(User.id == user_id).first()
+            auth_session = validate_session(db, payload["sid"], user) if user else None
+            if (
+                user is None
+                or auth_session is None
+                or (user.password_version or 1) != payload.get("pwdv")
+            ):
                 return None
+            user_info = {
+                "id": user_id,
+                "username": user.username,
+                "role": user.role,
+                "password_changed": user.password_changed,
+                "password_version": user.password_version or 1,
+            }
+            if touch_session(db, auth_session):
+                try:
+                    db.commit()
+                except Exception:
+                    db.rollback()
         finally:
-            session.close()
-        return {
-            "id": user_id,
-            "username": payload.get("username", "unknown"),
-            "role": payload.get("role", "user"),
-            "password_version": user.password_version or 1,
-        }
-    except JWTError:
-        return None
+            db.close()
+        return user_info
     except Exception:
         return None
 
@@ -318,19 +351,36 @@ def create_app_access_token(
 
 def get_client_ip(request: Request) -> str:
     """
-    获取客户端真实 IP。
+    Resolve the first untrusted client hop from an append-style proxy chain.
 
-    仅当直连来源在 settings.trusted_proxies（逗号分隔，* 表示信任任意来源）中时
-    才信任 X-Forwarded-For；否则直接使用 TCP 对端地址。避免客户端伪造 XFF 绕过
-    登录/注册限流或污染审计日志来源 IP。
+    X-Forwarded-For is ignored unless the direct TCP peer is inside an explicitly
+    configured trusted IP/CIDR. Starting at the peer, only trusted hops are removed
+    from right to left; attacker-controlled values farther left cannot replace the
+    first untrusted address. Malformed/oversized chains fail closed to the peer.
     """
-    trusted = (settings.trusted_proxies or "").strip()
-    if trusted and request.client:
-        allowed = {h.strip() for h in trusted.split(",") if h.strip()}
-        if "*" in allowed or request.client.host in allowed:
-            forwarded = request.headers.get("X-Forwarded-For", "")
-            if forwarded:
-                return forwarded.split(",")[0].strip()
-    if request.client:
-        return request.client.host
-    return "unknown"
+    if not request.client:
+        return "unknown"
+    try:
+        peer = ipaddress.ip_address(request.client.host)
+    except (TypeError, ValueError):
+        return "unknown"
+    peer_text = str(peer)
+    trusted_networks = getattr(settings, "trusted_proxy_networks", ())
+    if not trusted_networks or not any(peer in network for network in trusted_networks):
+        return peer_text
+
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    if not forwarded or len(forwarded) > 4096:
+        return peer_text
+    raw_hops = [item.strip() for item in forwarded.split(",")]
+    if len(raw_hops) > 64 or any(not item for item in raw_hops):
+        return peer_text
+    try:
+        hops = [ipaddress.ip_address(item) for item in raw_hops]
+    except ValueError:
+        return peer_text
+
+    chain = [*hops, peer]
+    while chain and any(chain[-1] in network for network in trusted_networks):
+        chain.pop()
+    return str(chain[-1]) if chain else peer_text

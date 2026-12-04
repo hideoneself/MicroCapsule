@@ -7,31 +7,38 @@
 import json
 import os
 import re
-import uuid
-import shutil
-from pathlib import Path
 from app.database import utcnow
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
+from fastapi import Request, APIRouter, Depends, HTTPException, UploadFile, File, Form, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.config import settings
 from app.models.user import User
-from app.models.app import MicroApp, AppUploadRecord
+from app.models.app import MicroApp, AppUploadRecord, AppAccessGrant
+from app.services.app_access import (require_access, require_manage, can_manage, visible_apps,
+                                     gateway_origin, issue_ticket, checked_user, lock_permission_apps)
 from app.services.auth import get_current_user, check_permission, require_password_changed
-from app.services.sandbox import MicroAppSandbox, SandboxError, run_app_in_sandbox
+from app.services.auth import APP_TOKEN_TYP
+from jose import JWTError, jwt
+from app.services.app_lifecycle import (
+    get_app_runtime_logs,
+    get_app_runtime_status,
+    remove_app_runtime,
+    restart_app_runtime,
+    start_app_runtime,
+    stop_app_runtime,
+)
 from app.services.scanner import scan_directory
 from app.api.common import clamp_page
+from app.services.app_audit import audit_actor
+from app.services.app_resources import sample_visible_resources
+from app.services.app_presentation import (
+    audit_app, describe_app, runtime_view, public_runtime_error, runtime_error_status,
+)
 
 router = APIRouter(prefix="/api/apps", tags=["微应用管理"])
-
-# 上传大小上限（与前端一致）
-MAX_APP_UPLOAD_SIZE = 100 * 1024 * 1024  # 100MB
-# app_id 规范：1-64 位字母/数字/下划线/连字符，首字符不能是符号
-APP_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-
 
 # ---- 请求/响应模型 ----
 
@@ -43,10 +50,28 @@ class AppInfoResponse(BaseModel):
     description: str
     owner_id: int
     status: str
-    max_memory_mb: int
-    pid: int
-    created_at: str = None
-    updated_at: str = None
+    availability: str
+    max_memory_mb: int | None = None
+    max_cpu_time_s: int | None = None
+    execution_mode: str | None = None
+    runtime_type: str | None = None
+    runtime_backend: str | None = None
+    runtime_id_summary: str | None = None
+    container_health: str | None = None
+    port: int | None = None
+    max_cpu: float | None = None
+    container_port: int | None = None
+    network_mode: str | None = None
+    health_path: str | None = None
+    restart_limit: int | None = None
+    restart_count: int | None = None
+    max_disk_mb: int | None = None
+    last_error: str | None = None
+    pid: int | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+    can_manage: bool = False
+    can_administer: bool = False
 
 
 class AppListResponse(BaseModel):
@@ -79,19 +104,43 @@ def _get_app_or_404(db: Session, app_id: str) -> MicroApp:
 
 
 def _check_owner(user: User, app: MicroApp):
-    """校验开发者仅能操作自有应用（管理员不受限）"""
-    if user.role == "admin":
+    if user.role == 'admin' or (user.role == 'developer' and app.owner_id == user.id):
         return
-    if user.role == "developer" and app.owner_id != user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="权限不足：只能操作自己的应用",
+    raise HTTPException(status_code=403, detail='权限不足：只有管理员或应用所有者可以管理此应用')
+
+
+def _rollback_safely(db):
+    """Database cleanup must not suppress a bounded response or audit event."""
+    try:
+        db.rollback()
+    except Exception:
+        pass
+
+
+def _describe_app(db: Session, user: User, app: MicroApp, manager_ids: set[str] | None = None, *, live=False) -> dict:
+    # Capture primitives before runtime/persistence work can expire ORM rows.
+    actor, audit_id = (user.id, app.app_id) if live else (None, None)
+    outcome = 'failure'
+    try:
+        managed = (
+            can_manage(db, user, app) if manager_ids is None else
+            user.role == 'admin' or (user.role == 'developer' and app.owner_id == user.id) or app.app_id in manager_ids
         )
-    if user.role == "user":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="权限不足：普通用户无法管理应用",
-        )
+        administer = user.role == 'admin' or (user.role == 'developer' and app.owner_id == user.id)
+        state, unavailable = None, False
+        if live:
+            try:
+                state = get_app_runtime_status(app, db=db)
+            except Exception:
+                # The management page remains usable while the agent is unavailable.
+                _rollback_safely(db)
+                unavailable = True
+        result = describe_app(app, managed, administer, state=state, unavailable=unavailable)
+        outcome = 'failure' if unavailable else 'success'
+        return result
+    finally:
+        if live:
+            audit_app(actor, audit_id, 'runtime_status', outcome)
 
 
 # ---- 路由 ----
@@ -106,20 +155,9 @@ def list_apps(
     db: Session = Depends(get_db),
     user: User = Depends(require_password_changed),
 ):
-    """浏览微应用
-    - scope=market: 市场模式，开发者仅见自有应用，普通用户无权
-    - 其他/无scope: 仪表盘模式，所有用户可见全部应用"""
+    """所有列表入口均按自有应用和显式授权过滤。"""
     page, page_size = clamp_page(page, page_size)
-    query = db.query(MicroApp)
-
-    if scope == "market":
-        # 市场模式：权限严格过滤
-        if user.role == "user":
-            raise HTTPException(status_code=403, detail="权限不足：普通用户无法浏览应用市场")
-        # 开发者只能看到自己的应用
-        if user.role == "developer":
-            query = query.filter(MicroApp.owner_id == user.id)
-    # 仪表盘模式（无scope或scope=其他）: 所有用户可见全部应用
+    query = visible_apps(db.query(MicroApp), user)
 
     if keyword:
         query = query.filter(
@@ -128,7 +166,18 @@ def list_apps(
             | MicroApp.description.ilike(f"%{keyword}%")
         )
     if status_filter:
-        query = query.filter(MicroApp.status == status_filter)
+        from sqlalchemy import case, exists, or_
+        if user.role == 'admin':
+            public_status = MicroApp.status
+        else:
+            managed = exists().where(
+                (AppAccessGrant.app_id == MicroApp.app_id)
+                & (AppAccessGrant.user_id == user.id) & AppAccessGrant.can_manage.is_(True))
+            if user.role == 'developer':
+                managed = or_(managed, MicroApp.owner_id == user.id)
+            public_status = case((managed, MicroApp.status),
+                                 (MicroApp.status == 'running', 'running'), else_='stopped')
+        query = query.filter(public_status == status_filter)
 
     total = query.count()
     items = (
@@ -138,7 +187,16 @@ def list_apps(
         .all()
     )
 
-    return {"total": total, "items": [app.to_dict() for app in items]}
+    manager_ids = set()
+    if user.role != 'admin' and items:
+        manager_ids = {row[0] for row in db.query(AppAccessGrant.app_id).filter(
+            AppAccessGrant.user_id == user.id,
+            AppAccessGrant.can_manage.is_(True),
+            AppAccessGrant.app_id.in_([app.app_id for app in items]),
+        ).all()}
+    return {"total": total, "items": [
+        AppInfoResponse(**_describe_app(db, user, app, manager_ids)).model_dump(exclude_none=True) for app in items
+    ]}
 
 
 
@@ -169,7 +227,18 @@ def list_upload_history(
     return {"total": total, "items": [r.to_dict() for r in items]}
 
 
-@router.get("/{app_id}", response_model=AppInfoResponse)
+@router.get("/resources")
+def get_app_resources(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_password_changed),
+):
+    """Resource metrics contain only the current user's visible DB apps."""
+    apps = visible_apps(db.query(MicroApp), user).all()
+    return {"items": sample_visible_resources(apps, db, user.id)}
+
+
+@router.get("/{app_id}/detail", response_model=AppInfoResponse, response_model_exclude_none=True)
+@router.get("/{app_id}", response_model=AppInfoResponse, response_model_exclude_none=True)
 def get_app_detail(
     app_id: str,
     db: Session = Depends(get_db),
@@ -178,252 +247,79 @@ def get_app_detail(
     """查看微应用详情 - 管理员可见全部，开发者仅见自有应用"""
     app = _get_app_or_404(db, app_id)
 
-    # 开发者只能查看自己的应用（管理员和普通用户可见全部）
-    if user.role == "developer" and app.owner_id != user.id:
-        raise HTTPException(status_code=403, detail="权限不足：只能查看自己的应用详情")
+    require_manage(db, user, app)
 
-    return app.to_dict()
+    return _describe_app(db, user, app, live=True)
 
 
 @router.post("/upload")
 async def upload_app(
     file: UploadFile = File(...),
+    runtime_type: str = Form('python'),
     db: Session = Depends(get_db),
     user: User = Depends(require_password_changed),
 ):
-    """
-    上传微应用 ZIP 包
+    """Install a validated Python ZIP or OCI offline bundle; never browser paths."""
+    from app.services.app_upload import install_upload
+    return await install_upload(file, runtime_type, db, user)
 
-    权限：developer / admin
-    流程：保存 ZIP -> 校验结构 -> 静态扫描 -> 解压 -> 注册到数据库
-    """
-    if not check_permission(user, "upload_app"):
-        raise HTTPException(status_code=403, detail="权限不足：无法上传应用")
 
-    # 消毒文件名：去除路径分隔符，只保留 basename
-    original_filename = os.path.basename((file.filename or "").replace("\\", "/"))
-    if not original_filename.endswith(".zip"):
-        raise HTTPException(status_code=400, detail="仅支持 .zip 格式")
-
-    # 服务端大小限制（前端限制可被直接调用 API 绕过）
-    content = await file.read(MAX_APP_UPLOAD_SIZE + 1)
-    if len(content) > MAX_APP_UPLOAD_SIZE:
-        raise HTTPException(status_code=413, detail="文件大小不能超过 100MB")
-    # 文件头校验（仅凭后缀可被伪装文件绕过）
-    if not content.startswith(b"PK"):
-        raise HTTPException(status_code=400, detail="不是有效的 ZIP 文件（文件头校验失败）")
-
-    safe_filename = f"{uuid.uuid4().hex}_{original_filename}"
-    zip_path = os.path.join(settings.uploads_dir, safe_filename)
-
-    os.makedirs(settings.uploads_dir, exist_ok=True)
-    with open(zip_path, "wb") as f:
-        f.write(content)
-
-    try:
-        config = MicroAppSandbox.validate_zip_structure(zip_path)
-    except SandboxError as e:
-        os.remove(zip_path)
-        raise HTTPException(status_code=400, detail=str(e))
-
-    app_id = config.get("app_id") or os.path.splitext(original_filename)[0]
-    if not isinstance(app_id, str) or not APP_ID_RE.match(app_id):
-        os.remove(zip_path)
-        raise HTTPException(
-            status_code=400,
-            detail="app_id 不合法：仅支持字母/数字/下划线/连字符，长度 1-64 位",
-        )
-
-    app_name = config.get("name", app_id)
-    app_version = config.get("version", "1.0.0")
-    app_description = config.get("description", "")
-    max_memory_mb = config.get("max_memory_mb", settings.default_max_memory_mb)
-    max_cpu_time_s = config.get("max_cpu_time_s", settings.default_max_cpu_time_s)
-
-    existing = db.query(MicroApp).filter(MicroApp.app_id == app_id).first()
-    if existing:
-        _check_owner(user, existing)
-
-    # 先解压到临时目录并扫描，全部通过后再替换旧应用目录，
-    # 避免"扫描拒绝后旧版本已被删除"的数据丢失问题。
-    app_dir_final = os.path.join(settings.apps_dir, app_id)
-    tmp_dir = f"{app_dir_final}.tmp{uuid.uuid4().hex[:8]}"
-    try:
-        MicroAppSandbox.extract_app(zip_path, tmp_dir)
-        os.remove(zip_path)
-    except Exception as e:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        if os.path.exists(zip_path):
-            os.remove(zip_path)
-        raise HTTPException(status_code=400, detail=f"解压失败: {e}")
-
-    findings = []
-    if settings.static_scan_enabled:
-        findings = scan_directory(tmp_dir)
-        # 仅 HIGH 级别才拒绝上传
-        high_risk = [f for f in findings if f.get("severity") == "HIGH"]
-        if high_risk:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-            raise HTTPException(
-                status_code=400,
-                detail={
-                    "message": "静态代码扫描发现高危风险，已拒绝上传",
-                    "findings": high_risk[:20],
-                },
-            )
-
-    # 替换旧应用：先停止旧进程，再切换目录
-    if existing:
+def _lifecycle_action(app_id, db, user, action):
+    actor = user.id
+    with audit_actor(actor):
         try:
-            old_sandbox = MicroAppSandbox(existing, db)
-            old_sandbox.stop()
-        except Exception as e:
-            db.rollback()
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-            raise HTTPException(
-                status_code=500,
-                detail=f"停止旧应用进程失败，已取消替换: {e}",
-            )
-
-    # 先把旧目录改名备份（原子操作），新目录就位失败时回滚
-    backup_old = None
-    if os.path.exists(app_dir_final):
-        backup_old = f"{app_dir_final}.old{uuid.uuid4().hex[:8]}"
-        shutil.move(app_dir_final, backup_old)
-    try:
-        shutil.move(tmp_dir, app_dir_final)
-    except Exception as e:
-        shutil.rmtree(app_dir_final, ignore_errors=True)
-        if backup_old and os.path.exists(backup_old):
-            shutil.move(backup_old, app_dir_final)
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-        raise HTTPException(status_code=500, detail=f"替换应用目录失败: {e}")
-    if backup_old:
-        shutil.rmtree(backup_old, ignore_errors=True)
-
-    if existing:
-        existing.name = app_name
-        existing.version = app_version
-        existing.description = app_description
-        existing.max_memory_mb = max_memory_mb
-        existing.max_cpu_time_s = max_cpu_time_s
-        existing.status = "stopped"
-        existing.pid = -1
-        existing.port = 0
-        existing.updated_at = utcnow()
-        db.commit()
-        db.refresh(existing)
-        result = existing.to_dict()
-    else:
-        new_app = MicroApp(
-            app_id=app_id,
-            name=app_name,
-            version=app_version,
-            description=app_description,
-            owner_id=user.id,
-            status="stopped",
-            storage_path=app_dir_final,
-            max_memory_mb=max_memory_mb,
-            max_cpu_time_s=max_cpu_time_s,
-            pid=-1,
-        )
-        db.add(new_app)
-        db.commit()
-        db.refresh(new_app)
-        result = new_app.to_dict()
-
-    # 记录上传历史
-    try:
-        record = AppUploadRecord(
-            app_id=app_id,
-            version=app_version,
-            file_name=safe_filename,
-            file_size=len(content) if isinstance(content, bytes) else 0,
-            uploaded_by=user.id,
-            status="success",
-            scan_findings=json.dumps(findings if settings.static_scan_enabled else []),
-        )
-        db.add(record)
-        db.commit()
-    except Exception:
-        db.rollback()
-
-    return {"message": "应用上传成功", "app": result}
+            app = _get_app_or_404(db, app_id)
+            if action == 'delete':
+                _check_owner(user, app)
+            else:
+                require_manage(db, user, app)
+            if action == 'start':
+                if app.status == 'running':
+                    raise HTTPException(400, '应用已在运行中')
+                app.restart_count = 0
+                db.commit()
+                start_app_runtime(app, db)
+            elif action == 'stop':
+                stop_app_runtime(app, db)
+            elif action == 'restart':
+                restart_app_runtime(app, db)
+            else:
+                remove_app_runtime(app, db)
+                db.delete(app)
+                db.commit()
+        except HTTPException as error:
+            audit_app(actor, app_id, action, 'denied' if error.status_code == 403 else 'failure')
+            raise
+        except Exception as error:
+            _rollback_safely(db)
+            audit_app(actor, app_id, action, 'failure')
+            raise HTTPException(runtime_error_status(error), public_runtime_error(error)) from None
+    audit_app(actor, app_id, action, 'success')
+    messages = {'start': '应用已启动', 'stop': '应用已停止', 'restart': '应用已重启', 'delete': '应用已删除'}
+    response = {'message': messages[action], 'app_id': app_id}
+    if action != 'delete':
+        response.update(runtime_view(app, True), pid=app.pid, port=app.port)
+    return response
 
 
 @router.post("/{app_id}/start")
-def start_app(
-    app_id: str,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_password_changed),
-):
-    """启动微应用"""
-    app = _get_app_or_404(db, app_id)
-    _check_owner(user, app)
-
-    if app.status == "running":
-        raise HTTPException(status_code=400, detail="应用已在运行中")
-
-    try:
-        pid = run_app_in_sandbox(app, db)
-        return {"message": "应用已启动", "app_id": app_id, "pid": pid, "port": app.port}
-    except SandboxError as e:
-        raise HTTPException(status_code=500, detail=f"启动失败: {str(e)}")
+def start_app(app_id: str, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    return _lifecycle_action(app_id, db, user, 'start')
 
 
 @router.post("/{app_id}/stop")
-def stop_app(
-    app_id: str,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_password_changed),
-):
-    """停止微应用"""
-    app = _get_app_or_404(db, app_id)
-    _check_owner(user, app)
-
-    sandbox = MicroAppSandbox(app, db)
-    sandbox.stop()
-    app.port = 0
-    app.updated_at = utcnow()
-    db.commit()
-    return {"message": "应用已停止", "app_id": app_id}
+def stop_app(app_id: str, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    return _lifecycle_action(app_id, db, user, 'stop')
 
 
 @router.post("/{app_id}/restart")
-def restart_app(
-    app_id: str,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_password_changed),
-):
-    """重启微应用"""
-    app = _get_app_or_404(db, app_id)
-    _check_owner(user, app)
-
-    sandbox = MicroAppSandbox(app, db)
-    sandbox.stop()
-    try:
-        pid = run_app_in_sandbox(app, db)
-        return {"message": "应用已重启", "app_id": app_id, "pid": pid}
-    except SandboxError as e:
-        raise HTTPException(status_code=500, detail=f"重启失败: {str(e)}")
+def restart_app(app_id: str, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    return _lifecycle_action(app_id, db, user, 'restart')
 
 
 @router.delete("/{app_id}")
-def delete_app(
-    app_id: str,
-    db: Session = Depends(get_db),
-    user: User = Depends(require_password_changed),
-):
-    """删除微应用"""
-    app = _get_app_or_404(db, app_id)
-    _check_owner(user, app)
-
-    sandbox = MicroAppSandbox(app, db)
-    sandbox.cleanup()
-
-    db.delete(app)
-    db.commit()
-    return {"message": "应用已删除", "app_id": app_id}
+def delete_app(app_id: str, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    return _lifecycle_action(app_id, db, user, 'delete')
 
 
 @router.get("/{app_id}/logs", response_model=LogResponse)
@@ -431,6 +327,7 @@ def get_app_logs(
     app_id: str,
     limit: int = 1000,
     offset: int = 0,
+    include_history: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(require_password_changed),
 ):
@@ -439,46 +336,9 @@ def get_app_logs(
     limit = max(1, min(limit, 5000))
     offset = max(0, offset)
 
-    if user.role == "user":
-        raise HTTPException(status_code=403, detail="权限不足：普通用户无法查看应用日志")
-    if user.role == "developer" and app.owner_id != user.id:
-        raise HTTPException(status_code=403, detail="权限不足：只能查看自己应用的日志")
+    require_manage(db, user, app)
 
-    # 1) 优先从当日日志文件 {app_id}.YYYY-MM-DD.log 读取（仅读取尾部，避免整文件载入）
-    from app.log_utils import get_app_log_path, tail_file_lines
-    log_path = get_app_log_path(settings.logs_dir, app_id)
-    items = []
-    for line in tail_file_lines(log_path, limit):
-        line = line.rstrip("\n\r")
-        if not line:
-            continue
-        # 行格式: [ISO_TIMESTAMP][log_type] message
-        log_type = "system"
-        message = line
-        created_at = ""
-        if line.startswith("["):
-            ts_end = line.find("]", 1)
-            if ts_end > 0:
-                created_at = line[1:ts_end]
-                rest = line[ts_end+1:]
-                if rest.startswith("[") and "]" in rest:
-                    type_end = rest.find("]", 1)
-                    if type_end > 0:
-                        log_type = rest[1:type_end].lower()
-                        message = rest[type_end+1:].strip()
-                    else:
-                        message = rest
-        items.append({
-            "log_type": log_type,
-            "message": message,
-            "created_at": created_at,
-        })
-
-    # 2) 文件不存在时回退到数据库
-    if not items:
-        from app.services.sandbox import MicroAppSandbox
-        sandbox = MicroAppSandbox(app, db)
-        items = sandbox.get_logs(limit=limit, offset=offset)
+    items = get_app_runtime_logs(app, limit, db=db, offset=offset, include_history=include_history)
 
     return {"total": len(items), "items": items}
 
@@ -490,9 +350,26 @@ def get_app_status(
     user: User = Depends(require_password_changed),
 ):
     """获取微应用运行状态"""
-    app = _get_app_or_404(db, app_id)
-    sandbox = MicroAppSandbox(app, db)
-    return sandbox.get_status()
+    actor = user.id
+    try:
+        app = _get_app_or_404(db, app_id)
+        require_access(db, user, app)
+    except HTTPException as error:
+        _rollback_safely(db)
+        audit_app(actor, app_id, 'runtime_status', 'denied' if error.status_code == 403 else 'failure')
+        raise
+    except Exception as error:
+        _rollback_safely(db)
+        audit_app(actor, app_id, 'runtime_status', 'failure')
+        raise HTTPException(runtime_error_status(error), public_runtime_error(error)) from None
+    try:
+        # Live description audits its result independently of database cleanup.
+        result = _describe_app(db, user, app, live=True)
+    except Exception as error:
+        _rollback_safely(db)
+        raise HTTPException(runtime_error_status(error), public_runtime_error(error)) from None
+    fields = {'app_id', 'status', 'availability', 'runtime_backend', 'runtime_id_summary', 'container_health'}
+    return {key: value for key, value in result.items() if key in fields}
 
 
 @router.get("/{app_id}/env")
@@ -503,7 +380,7 @@ def get_app_env(
 ):
     """获取微应用的运行时 .env 环境变量"""
     app = _get_app_or_404(db, app_id)
-    _check_owner(user, app)
+    require_manage(db, user, app)
     return {"app_id": app_id, "runtime_env": app.runtime_env or ""}
 
 
@@ -516,7 +393,7 @@ def update_app_env(
 ):
     """更新微应用的运行时 .env 环境变量"""
     app = _get_app_or_404(db, app_id)
-    _check_owner(user, app)
+    require_manage(db, user, app)
     app.runtime_env = req.runtime_env
     app.updated_at = utcnow()
     db.commit()
@@ -531,8 +408,17 @@ def get_app_config(
 ):
     """获取微应用的运行时配置（API Key、数据库连接等）"""
     app = _get_app_or_404(db, app_id)
-    _check_owner(user, app)
-    return {"app_id": app_id, "runtime_config": json.loads(app.runtime_config or "{}")}
+    require_manage(db, user, app)
+    from app.services.runtime_config_file import read_runtime_config
+    try:
+        config = read_runtime_config(app.storage_path)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="当前微应用中未找到 runtime_config.json；保存配置并启动应用后生成")
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+    except OSError:
+        raise HTTPException(status_code=400, detail="无法读取 runtime_config.json；请检查权限，且应用目录和配置文件不能是符号链接")
+    return {"app_id": app_id, "runtime_config": config, "source": "runtime_config.json"}
 
 
 @router.put("/{app_id}/config")
@@ -544,7 +430,7 @@ def update_app_config(
 ):
     """更新微应用的运行时配置"""
     app = _get_app_or_404(db, app_id)
-    _check_owner(user, app)
+    require_manage(db, user, app)
     app.runtime_config = json.dumps(req.runtime_config, ensure_ascii=False)
     app.updated_at = utcnow()
     db.commit()
@@ -558,7 +444,13 @@ def scan_app_code(
 ):
     """对已部署的微应用执行静态代码扫描"""
     app = _get_app_or_404(db, app_id)
-    _check_owner(user, app)
+    require_manage(db, user, app)
+
+    if app.runtime_type != "python":
+        raise HTTPException(
+            status_code=400,
+            detail="OCI 应用不支持 Python AST 静态代码扫描",
+        )
 
     app_dir = os.path.join(settings.apps_dir, app_id)
     if not os.path.exists(app_dir):
@@ -571,3 +463,135 @@ def scan_app_code(
         "total_findings": len(findings),
         "findings": findings[:50],
     }
+
+
+@router.put('/{app_id}/policy')
+def update_app_policy(
+    app_id: str, req: dict, db: Session = Depends(get_db),
+    user: User = Depends(require_password_changed),
+):
+    """Update stopped Python app limits without replacing code or persistent data."""
+    app = _get_app_or_404(db, app_id)
+    require_manage(db, user, app)
+    from app.services.operations import serialized_app, validate_app_options
+
+    @serialized_app
+    def update(row, session):
+        if row.runtime_type != 'python' or row.status == 'running':
+            raise HTTPException(status_code=409, detail='请先停止 Python 应用再调整运行策略')
+        keys = {'execution_mode', 'health_path', 'network_mode', 'restart_limit',
+                'max_disk_mb', 'max_memory_mb', 'max_cpu_time_s'}
+        if set(req) - keys:
+            raise HTTPException(status_code=400, detail='包含不支持的策略字段')
+        values = {key: getattr(row, key) for key in keys}
+        values.update(req)
+        try:
+            validate_app_options(values)
+        except (ValueError, TypeError) as error:
+            raise HTTPException(status_code=400, detail=str(error))
+        for key, value in values.items():
+            setattr(row, key, value)
+        row.restart_count = 0
+        row.updated_at = utcnow()
+        session.commit()
+        return {'message': '运行策略已更新，应用数据保持不变', 'app': _describe_app(session, user, row)}
+
+    return update(app, db)
+
+
+class AccessUpdateRequest(BaseModel):
+    usernames: list[str]
+    manager_usernames: list[str] = []
+
+
+@router.get('/{app_id}/session-identity')
+def microapp_session_identity(app_id: str, request: Request, db: Session = Depends(get_db)):
+    """Validate a gateway-issued app token without exposing the platform signing key."""
+    raw = request.headers.get('authorization', '')
+    if not raw.startswith('Bearer '):
+        raise HTTPException(401, '微应用身份凭据无效')
+    try:
+        payload = jwt.decode(raw[7:], settings.secret_key, algorithms=['HS256'], options={'require_exp': True})
+        if payload.get('typ') != APP_TOKEN_TYP or payload.get('app_id') != app_id:
+            raise ValueError('wrong token scope')
+        user_id = int(payload['sub'])
+    except (JWTError, ValueError, KeyError, TypeError):
+        raise HTTPException(401, '微应用身份凭据无效')
+    user = checked_user(db, user_id, payload.get('pwdv'), app_id)
+    app = db.query(MicroApp).filter_by(app_id=app_id).first()
+    return {'user_id': user.id, 'username': user.username,
+            'privileged': user.role == 'admin' or (user.role == 'developer' and app.owner_id == user.id)}
+
+
+@router.get('/{app_id}/access')
+def get_access(app_id: str, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    app = _get_app_or_404(db, app_id)
+    _check_owner(user, app)
+    rows = db.query(User, AppAccessGrant).join(
+        AppAccessGrant, AppAccessGrant.user_id == User.id
+    ).filter(AppAccessGrant.app_id == app_id).all()
+    return {
+        'usernames': sorted(u.username for u, grant in rows if not grant.can_manage),
+        'manager_usernames': sorted(u.username for u, grant in rows if grant.can_manage),
+    }
+
+
+@router.put('/{app_id}/access')
+def set_access(app_id: str, req: AccessUpdateRequest, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    actor = user.id
+    try:
+        if user.role != 'admin':
+            raise HTTPException(403, '只有平台管理员可以修改应用授权')
+        if not lock_permission_apps(db, [app_id]):
+            raise HTTPException(404, '应用不存在')
+        if user.role != 'admin':
+            raise HTTPException(403, '只有平台管理员可以修改应用授权')
+        manager_names = {name.strip() for name in req.manager_usernames if name.strip()}
+        access_names = {name.strip() for name in req.usernames if name.strip()} - manager_names
+        names = sorted(access_names | manager_names)
+        if len(names) > 1000:
+            raise HTTPException(400, '一次最多授权 1000 个账号')
+        users = db.query(User).filter(User.username.in_(names)).all()
+        missing = set(names) - {u.username for u in users}
+        if missing:
+            raise HTTPException(400, '以下账号不存在：' + '、'.join(sorted(missing)))
+        existing = {g.user_id: g for g in db.query(AppAccessGrant).filter_by(app_id=app_id)}
+        desired = {u.id: u.username in manager_names for u in users}
+        affected = sorted(uid for uid in existing.keys() | desired.keys()
+                          if uid not in desired or uid not in existing or desired[uid] != existing[uid].can_manage)
+        # Coordinate disjoint app changes for the same target with the user editor.
+        db.query(User.id).filter(User.id.in_(affected)).order_by(User.id).with_for_update().all()
+        for uid in affected:
+            if uid not in desired:
+                db.delete(existing[uid])
+            elif uid in existing:
+                existing[uid].can_manage = desired[uid]
+            else:
+                db.add(AppAccessGrant(app_id=app_id, user_id=uid, can_manage=desired[uid]))
+        from app.models.app import AppLaunchTicket
+        db.query(AppLaunchTicket).filter(AppLaunchTicket.app_id == app_id,
+                                         AppLaunchTicket.user_id.in_(affected)).delete()
+        db.commit()
+    except HTTPException as error:
+        _rollback_safely(db)
+        audit_app(actor, app_id, 'app_access_update', 'denied' if error.status_code == 403 else 'failure')
+        raise
+    except Exception:
+        _rollback_safely(db)
+        audit_app(actor, app_id, 'app_access_update', 'failure')
+        raise HTTPException(500, 'access_update_failed') from None
+    audit_app(actor, app_id, 'app_access_update', 'success')
+    return {'message': '应用授权已更新', 'usernames': sorted(access_names),
+            'manager_usernames': sorted(manager_names)}
+
+
+@router.post('/{app_id}/launch')
+def launch_app(app_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    app = _get_app_or_404(db, app_id)
+    require_access(db, user, app)
+    if app.status != 'running' or app.port <= 0:
+        raise HTTPException(503, '微应用未运行')
+    origin = gateway_origin(request)
+    ticket = issue_ticket(db, user, app)
+    from fastapi.responses import JSONResponse
+    return JSONResponse({'url': f'{origin}/app/{app_id}/_launch?ticket={ticket}'}, headers={'Cache-Control': 'no-store'})

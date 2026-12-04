@@ -20,6 +20,8 @@ class ScheduledTask(Base):
     cron_day_of_week: Mapped[str] = mapped_column(String(20), default="*")
     description: Mapped[str] = mapped_column(String(256), default="")
     last_run_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
+    # UTC slot claim; separate from legacy last_run_at values stored as CST.
+    last_scheduled_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow

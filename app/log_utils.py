@@ -14,6 +14,55 @@ def today_str() -> str:
     return datetime.datetime.now().strftime("%Y-%m-%d")
 
 
+def local_day_utc_bounds():
+    """Match the server-local date used by daily file rotation; DB stores UTC."""
+    day = datetime.date.today()
+    start = datetime.datetime.combine(day, datetime.time()).astimezone(datetime.timezone.utc)
+    end = datetime.datetime.combine(day + datetime.timedelta(days=1), datetime.time()).astimezone(datetime.timezone.utc)
+    return start, end
+
+
+def dated_log_files(logs_dir, basename=None, include_history=False):
+    import re
+    pattern = re.compile(r"^(.+)\.(\d{4}-\d{2}-\d{2})(?:\.(\d+))?\.log$")
+    files = []
+    if not os.path.isdir(logs_dir):
+        return files
+    for name in os.listdir(logs_dir):
+        match = pattern.fullmatch(name)
+        if not match or (basename is not None and match[1] != basename):
+            continue
+        if not include_history and match[2] != today_str():
+            continue
+        path = os.path.join(logs_dir, name)
+        if os.path.isfile(path) and not os.path.islink(path):
+            files.append((match[2], int(match[3]) if match[3] else float('inf'), name, path))
+    return [(name, path) for _, _, name, path in sorted(files)]
+
+
+def tail_dated_logs(logs_dir, basename, limit, include_history=False):
+    collected = []
+    for _, path in reversed(dated_log_files(logs_dir, basename, include_history)):
+        remaining = limit - len(collected)
+        if remaining <= 0:
+            break
+        collected = tail_file_lines(path, remaining) + collected
+    return collected
+
+
+def dated_log_summary(logs_dir, basename, limit, include_history=False):
+    files = dated_log_files(logs_dir, basename, include_history)
+    total = 0
+    for _, path in files:
+        try:
+            with open(path, 'r', encoding='utf-8', errors='replace') as stream:
+                total += sum(1 for _ in stream)
+        except OSError:
+            continue
+    lines = tail_dated_logs(logs_dir, basename, limit, include_history)
+    return {"content": "\n".join(lines), "total_lines": total, "shown_lines": len(lines)}
+
+
 def get_platform_log_path(logs_dir: str) -> str:
     """获取当前日期的平台日志路径"""
     return os.path.join(logs_dir, f"platform.{today_str()}.log")
@@ -61,7 +110,7 @@ _audit_logger: Optional[logging.Logger] = None
 def get_audit_logger(
     logs_dir: str,
     max_bytes: int = 50 * 1024 * 1024,
-    backup_days: int = 30,
+    backup_days: int = 15,
 ) -> logging.Logger:
     """
     获取审计日志 Logger 单例。
@@ -103,7 +152,7 @@ class DailyRotatingFileHandler(logging.Handler):
         self,
         log_dir: str,
         basename: str,
-        backup_days: int = 30,
+        backup_days: int = 15,
         max_bytes: int = 0,
         encoding: str = "utf-8",
     ):

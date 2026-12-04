@@ -76,7 +76,7 @@ def get_db():
 
 def _auto_migrate_columns():
     """自动补加模型新增的列，避免 column not found 错误。仅对 SQLite 有效。"""
-    from sqlalchemy import inspect, text
+    from sqlalchemy import inspect, text, literal
     if not settings.database_connection.startswith("sqlite"):
         return  # MySQL/Oracle 请使用 Alembic migration
 
@@ -91,21 +91,28 @@ def _auto_migrate_columns():
 
         existing_cols = {c["name"] for c in insp.get_columns(table_name)}
         for col in mapper.local_table.columns:
-            if col.name not in existing_cols:
-                try:
-                    # 用方言编译生成合法 DDL 类型（Enum 等 str() 会得到非法 SQLite 类型）
+            # ORM Python defaults are not applied to old rows by ALTER TABLE.
+            # Include scalar defaults in DDL and repair NULLs from older starts.
+            default_sql = None
+            if col.default is not None and col.default.is_scalar:
+                default_sql = str(literal(col.default.arg).compile(
+                    dialect=engine.dialect, compile_kwargs={"literal_binds": True}
+                ))
+            with engine.begin() as conn:
+                if col.name not in existing_cols:
                     col_type = col.type.compile(dialect=engine.dialect)
-                    with engine.connect() as conn:
-                        conn.execute(
-                            text(
-                                f'ALTER TABLE "{table_name}" '
-                                f'ADD COLUMN "{col.name}" {col_type}'
-                            )
-                        )
-                        conn.commit()
+                    default_clause = f" DEFAULT {default_sql}" if default_sql is not None else ""
+                    conn.execute(
+                        text(f'ALTER TABLE "{table_name}" ADD COLUMN "{col.name}" {col_type}{default_clause}')
+                    )
                     logger.info(f"Auto-migrated: {table_name}.{col.name} ({col_type})")
-                except Exception as e:
-                    logger.warning(f"Auto-migrate failed: {table_name}.{col.name} — {e}")
+                if default_sql is not None:
+                    conn.execute(
+                        text(
+                            f'UPDATE "{table_name}" SET "{col.name}" = {default_sql} '
+                            f'WHERE "{col.name}" IS NULL'
+                        )
+                    )
 
 
 def init_db():
@@ -115,6 +122,7 @@ def init_db():
     import app.models.app   # noqa: F401
     import app.models.task   # noqa: F401
     import app.models.upgrade # noqa: F401
+    import app.models.auth_session  # noqa: F401
     Base.metadata.create_all(bind=engine)
 
     # 自动补加新增列（仅 SQLite；MySQL/Oracle 请用 Alembic）

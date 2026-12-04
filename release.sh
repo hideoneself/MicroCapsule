@@ -56,7 +56,15 @@ build() {
         return
     fi
     echo "[INFO] 构建部署包 ..."
-    (cd "$REPO_ROOT" && python3 build_dist.py)
+    local commit source_epoch
+    : "${MICROCAPSULE_RELEASE_KEY_ID:?请设置 MICROCAPSULE_RELEASE_KEY_ID}"
+    : "${MICROCAPSULE_RELEASE_PRIVATE_KEY:?请设置 MICROCAPSULE_RELEASE_PRIVATE_KEY}"
+    commit="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+    source_epoch="$(git -C "$REPO_ROOT" show -s --format=%ct "$commit")"
+    (cd "$REPO_ROOT" && SOURCE_DATE_EPOCH="$source_epoch" python3 build_dist.py \
+        --version "${VERSION#v}" --commit "$commit" \
+        --key-id "$MICROCAPSULE_RELEASE_KEY_ID" \
+        --signing-key "$MICROCAPSULE_RELEASE_PRIVATE_KEY")
 }
 
 dist_path() {
@@ -65,20 +73,25 @@ dist_path() {
 
 publish() {
     local dist="$1"
+    local checksum="${dist}.sha256"
     if [ ! -f "$dist" ]; then
         echo "[ERROR] 未找到部署包: $dist" >&2
         echo "        请先构建: cd \"$REPO_ROOT\" && python3 build_dist.py" >&2
         exit 1
     fi
-    echo "[INFO] 发布到 $REPO (tag=$TAG, 产物=$dist) ..."
+    if [ ! -f "$checksum" ]; then
+        echo "[ERROR] 未找到校验文件: $checksum" >&2
+        exit 1
+    fi
+    echo "[INFO] 发布到 $REPO (tag=$TAG, 产物=$dist, 校验=$checksum) ..."
     # shellcheck disable=SC2086
-    gh release create "$TAG" "$dist" \
+    gh release create "$TAG" "$dist" "$checksum" \
         --repo "$REPO" \
         --title "$TAG" \
         --notes "微舱（MicroCapsule）离线部署包 $TAG
 
 生成时间: $(date '+%Y-%m-%d %H:%M:%S')
-产物: platform_dist.tar.gz
+产物: platform_dist.tar.gz、platform_dist.tar.gz.sha256
 " \
         $DRAFT
 }

@@ -3,16 +3,27 @@
 
 用户管理、角色变更、系统配置查看等管理功能。
 """
-from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile
-from pydantic import BaseModel
+import hashlib
+import json
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile, Request
+from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.config import settings
-import os, glob
+from app.config import persist_login_access_rules, persist_security_policy, security_policy_values, settings
+from app.services.log_presentation import public_log_text, public_log_line
+from app.services.system_cpu import system_cpu
+import os, glob, stat
 from app.models.user import User
+from app.models.app import MicroApp, AppAccessGrant, AppLaunchTicket
+from app.services.app_access import explicit_permission, lock_permission_apps
+from app.services.app_audit import audit_permission
+from app.services.login_access import EMPTY_LOGIN_ACCESS_RULES, LoginAccessRules, MAX_RULES_PER_LIST
 from app.services.auth import (
     get_current_user,
+    get_client_ip,
     require_permission,
     require_password_changed,
     validate_password,
@@ -21,6 +32,7 @@ from app.services.auth import (
 from app.models.upgrade import PlatformUpgrade
 from app.api.common import (
     clamp_page,
+    _parse_proc_statm,
     is_within,
     filter_tar_members,
     filter_zip_names,
@@ -28,8 +40,11 @@ from app.api.common import (
 )
 import zipfile, tarfile, shutil, datetime
 import logging
+from app.models.auth_session import AuthSession
+from app.services.sessions import revoke_session, revoke_user_sessions
 
 logger = logging.getLogger("microcapsule.admin")
+audit_logger = logging.getLogger("microcapsule.audit")
 
 router = APIRouter(prefix="/api/admin", tags=["系统管理"])
 
@@ -55,9 +70,214 @@ class UserListResponse(BaseModel):
     items: list
 
 
-class RollbackRequest(BaseModel):
-    """回滚请求：指定快照文件名"""
-    file: str
+class AdminSessionItemResponse(BaseModel):
+    session_id: str = Field(min_length=1, max_length=64)
+    device_label: str = Field(max_length=128)
+    user_agent: str = Field(max_length=160)
+    client_ip: str = Field(max_length=64)
+    created_at: str
+    last_seen_at: str
+    expires_at: str
+    revoked_at: str | None = None
+    revoked_reason: str | None = Field(default=None, max_length=64)
+
+
+class AdminSessionListResponse(BaseModel):
+    user_id: int
+    items: list[AdminSessionItemResponse]
+
+
+class AdminSessionRevokeResponse(BaseModel):
+    message: str
+    revoked: bool
+
+
+class AdminSessionRevokeManyResponse(BaseModel):
+    message: str
+    revoked_count: int = Field(ge=0)
+
+
+class SecurityPolicyResponse(BaseModel):
+    account_failure_limit: int = Field(ge=3, le=20)
+    account_lock_seconds: int = Field(ge=60, le=86400)
+    ip_attempt_limit: int = Field(ge=3, le=100)
+    ip_window_seconds: int = Field(ge=10, le=3600)
+    session_lifetime_seconds: int = Field(ge=3600, le=604800)
+    session_idle_seconds: int = Field(ge=300, le=86400)
+    session_touch_seconds: int = Field(ge=10, le=3600)
+    retention_seconds: int = Field(ge=3600, le=31536000)
+    prune_batch_size: int = Field(ge=1, le=5000)
+
+    @model_validator(mode="after")
+    def validate_session_windows(self):
+        if self.session_idle_seconds >= self.session_lifetime_seconds:
+            raise ValueError("session_idle_seconds must be less than session_lifetime_seconds")
+        if self.session_touch_seconds >= self.session_idle_seconds:
+            raise ValueError("session_touch_seconds must be less than session_idle_seconds")
+        return self
+
+
+class SecurityPolicyUpdate(SecurityPolicyResponse):
+    model_config = {"extra": "forbid"}
+
+
+class LoginAccessUpdate(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    ip_blacklist: list[str] = Field(max_length=MAX_RULES_PER_LIST)
+    ip_whitelist: list[str] = Field(max_length=MAX_RULES_PER_LIST)
+    account_blacklist: list[str] = Field(max_length=MAX_RULES_PER_LIST)
+    account_whitelist: list[str] = Field(max_length=MAX_RULES_PER_LIST)
+
+
+def _session_utc_iso(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=datetime.timezone.utc)
+    return value.astimezone(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _admin_session_response(session):
+    return {
+        "session_id": session.session_id,
+        "device_label": (session.device_label or "")[:128],
+        "user_agent": (session.user_agent or "")[:160],
+        "client_ip": (session.client_ip or "")[:64],
+        "created_at": _session_utc_iso(session.created_at),
+        "last_seen_at": _session_utc_iso(session.last_seen_at),
+        "expires_at": _session_utc_iso(session.expires_at),
+        "revoked_at": _session_utc_iso(session.revoked_at),
+        "revoked_reason": (session.revoked_reason or "")[:64] or None,
+    }
+
+
+def _admin_sid_fingerprint(session_id):
+    return hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:12]
+
+
+PERMISSION_BATCH_LIMIT = 256
+PERMISSION_BODY_LIMIT = 64 * 1024
+
+
+class AppPermissionUpdate(BaseModel):
+    model_config = {'extra': 'forbid'}
+    app_id: str = Field(min_length=1, max_length=64, pattern=r'^[A-Za-z0-9][A-Za-z0-9_-]*$')
+    permission: Literal['none', 'access', 'manage']
+
+
+class UserAppPermissionsUpdate(BaseModel):
+    model_config = {'extra': 'forbid'}
+    revision: str = Field(min_length=64, max_length=64, pattern=r'^[a-f0-9]{64}$')
+    permissions: list[AppPermissionUpdate] = Field(max_length=PERMISSION_BATCH_LIMIT)
+
+
+@router.get("/security-policy", response_model=SecurityPolicyResponse)
+def get_security_policy(
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    """Return only the bounded public login/session policy."""
+    return security_policy_values(settings)
+
+
+@router.put("/security-policy", response_model=SecurityPolicyResponse)
+def update_security_policy(
+    req: SecurityPolicyUpdate,
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    values = req.model_dump()
+    try:
+        result = persist_security_policy(values, settings)
+    except Exception:
+        audit_logger.warning(
+            "actor=%s action=security_policy_update result=failure reason=persist_error",
+            user.id,
+        )
+        raise HTTPException(status_code=500, detail="安全策略保存失败") from None
+    audit_logger.info(
+        "actor=%s action=security_policy_update result=success", user.id
+    )
+    return result
+
+
+@router.get("/login-access")
+def get_login_access(
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    return getattr(settings, "login_access_rules", EMPTY_LOGIN_ACCESS_RULES)
+
+
+@router.put("/login-access")
+def update_login_access(
+    req: LoginAccessUpdate,
+    request: Request,
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    try:
+        rules = LoginAccessRules(**req.model_dump())
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    if not rules.allows(get_client_ip(request), user.username):
+        raise HTTPException(400, "这组规则会阻止当前管理员重新登录，请检查当前账号和来源 IP")
+    try:
+        persist_login_access_rules(rules, settings)
+    except (OSError, RuntimeError):
+        audit_logger.warning("actor=%s action=login_access_update result=failure", user.id)
+        raise HTTPException(500, "登录名单保存失败") from None
+    audit_logger.info("actor=%s action=login_access_update result=success", user.id)
+    return rules
+
+
+async def _permission_batch(user_id: int, request: Request, user: User = Depends(require_password_changed)):
+    if user.role != 'admin':
+        audit_permission(user.id, user_id, '', 'none', 'denied')
+        raise HTTPException(403, '只有平台管理员可以修改应用授权')
+    # Read incrementally, including requests without Content-Length.
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > PERMISSION_BODY_LIMIT:
+            audit_permission(user.id, user_id, '', 'none', 'failure')
+            raise HTTPException(413, '授权请求过大')
+        body.extend(chunk)
+    try:
+        return UserAppPermissionsUpdate.model_validate_json(body)
+    except ValidationError:
+        audit_permission(user.id, user_id, '', 'none', 'failure')
+        raise HTTPException(422, '授权请求格式无效') from None
+
+
+def _permission_lock(target, app):
+    if target.role == 'admin':
+        return 'admin'
+    if target.role == 'developer' and target.id == app.owner_id:
+        return 'owner'
+    return None
+
+
+def _user_app_permissions(db, target):
+    rows = db.query(MicroApp.app_id, MicroApp.name, MicroApp.owner_id,
+                    AppAccessGrant.can_manage).outerjoin(
+        AppAccessGrant,
+        (AppAccessGrant.app_id == MicroApp.app_id) & (AppAccessGrant.user_id == target.id),
+    ).order_by(MicroApp.app_id).all()
+    items = []
+    for app in rows:
+        permission = explicit_permission(app if app.can_manage is not None else None)
+        locked_reason = _permission_lock(target, app)
+        items.append({
+            'app_id': app.app_id, 'name': app.name, 'owner_id': app.owner_id,
+            'permission': permission,
+            'effective_permission': 'manage' if locked_reason else permission,
+            'locked_reason': locked_reason,
+        })
+    # Fixed-size token covers explicit and inherent permissions and catalog IDs.
+    state = [(item['app_id'], item['permission'], item['locked_reason']) for item in items]
+    revision = hashlib.sha256(json.dumps([target.id, target.role, state],
+                                         separators=(',', ':')).encode()).hexdigest()
+    return {'user': target.to_dict(), 'items': items, 'revision': revision}
 
 
 # ---- 路由 ----
@@ -66,6 +286,8 @@ class RollbackRequest(BaseModel):
 def list_users(
     page: int = 1,
     page_size: int = 20,
+    keyword: str = "",
+    role: str = "",
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("system_admin")),
     _auth: User = Depends(require_password_changed),
@@ -73,9 +295,15 @@ def list_users(
     """列出所有用户（仅管理员）"""
     page, page_size = clamp_page(page, page_size)
     query = db.query(User)
+    if keyword:
+        search = keyword.strip()[:64]
+        query = query.filter(User.username.icontains(search, autoescape=True)
+                             | User.display_name.icontains(search, autoescape=True))
+    if role:
+        query = query.filter(User.role == role)
     total = query.count()
     items = (
-        query.order_by(User.created_at.desc())
+        query.order_by(User.created_at.desc(), User.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
@@ -119,6 +347,105 @@ def create_user(
     return {"message": "用户创建成功", "user": new_user.to_dict()}
 
 
+@router.get("/users/{user_id}/sessions", response_model=AdminSessionListResponse)
+def list_user_sessions(
+    user_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    rows = (
+        db.query(AuthSession)
+        .filter(AuthSession.user_id == user_id)
+        .order_by(AuthSession.created_at.desc(), AuthSession.session_id.asc())
+        .all()
+    )
+    return {"user_id": user_id, "items": [_admin_session_response(row) for row in rows]}
+
+
+@router.delete(
+    "/users/{user_id}/sessions/{session_id}",
+    response_model=AdminSessionRevokeResponse,
+)
+def revoke_user_session(
+    user_id: int,
+    session_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    auth_session = db.get(AuthSession, session_id) if 1 <= len(session_id) <= 64 else None
+    if auth_session is None or auth_session.user_id != user_id:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    actor_id = user.id
+    fingerprint = _admin_sid_fingerprint(auth_session.session_id)
+    try:
+        changed = revoke_session(
+            db,
+            auth_session,
+            reason="admin_revoked",
+            revoked_by_user_id=actor_id,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        audit_logger.warning(
+            "actor=%s target_user_id=%s action=admin_session_revoke "
+            "result=failure reason=database_error target=%s",
+            actor_id, user_id, fingerprint,
+        )
+        raise
+    audit_logger.info(
+        "actor=%s target_user_id=%s action=admin_session_revoke "
+        "result=success changed=%s target=%s",
+        actor_id, user_id, changed, fingerprint,
+    )
+    return {"message": "会话已撤销", "revoked": changed}
+
+
+@router.post(
+    "/users/{user_id}/sessions/revoke-all",
+    response_model=AdminSessionRevokeManyResponse,
+)
+def revoke_all_user_sessions(
+    user_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    actor_id = user.id
+    try:
+        count = revoke_user_sessions(
+            db,
+            user_id,
+            reason="admin_revoke_all",
+            revoked_by_user_id=actor_id,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        audit_logger.warning(
+            "actor=%s target_user_id=%s action=admin_sessions_revoke_all "
+            "result=failure reason=database_error",
+            actor_id, user_id,
+        )
+        raise
+    audit_logger.info(
+        "actor=%s target_user_id=%s action=admin_sessions_revoke_all result=success count=%s",
+        actor_id, user_id, count,
+    )
+    return {"message": "用户会话已全部撤销", "revoked_count": count}
+
+
 @router.get("/users/{user_id}")
 def get_user_detail(
     user_id: int,
@@ -131,6 +458,85 @@ def get_user_detail(
     if not target:
         raise HTTPException(status_code=404, detail="用户不存在")
     return {"user": target.to_dict()}
+
+
+@router.get('/users/{user_id}/app-permissions')
+def get_user_app_permissions(
+    user_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission('system_admin')),
+    _auth: User = Depends(require_password_changed),
+):
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(404, '用户不存在')
+    return _user_app_permissions(db, target)
+
+
+@router.put('/users/{user_id}/app-permissions', openapi_extra={
+    'requestBody': {'required': True, 'content': {'application/json': {'schema': {
+        'type': 'object', 'additionalProperties': False, 'required': ['permissions', 'revision'],
+        'properties': {
+            'revision': UserAppPermissionsUpdate.model_json_schema()['properties']['revision'],
+            'permissions': {'type': 'array', 'maxItems': PERMISSION_BATCH_LIMIT, 'items': AppPermissionUpdate.model_json_schema()},
+        },
+    }}}},
+})
+def update_user_app_permissions(
+    user_id: int,
+    req: UserAppPermissionsUpdate = Depends(_permission_batch),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_password_changed),
+):
+    # Keep primitives for audits even if rollback expires ORM objects.
+    actor = user.id
+    changes = [(item.app_id, item.permission) for item in req.permissions]
+    try:
+        app_ids = [app_id for app_id, _ in changes]
+        if len(set(app_ids)) != len(app_ids):
+            raise HTTPException(400, '应用 ID 不可重复')
+        apps = {app.app_id: app for app in lock_permission_apps(db, app_ids)}
+        target = db.query(User).filter_by(id=user_id).with_for_update().one_or_none()
+        if target is None:
+            raise HTTPException(404, '用户不存在')
+        if user.role != 'admin':
+            raise HTTPException(403, '只有平台管理员可以修改应用授权')
+        if req.revision != _user_app_permissions(db, target)['revision']:
+            raise HTTPException(409, '应用授权已变更，请重新加载后再保存')
+        if set(app_ids) - apps.keys():
+            raise HTTPException(400, '包含不存在的应用')
+        if any(_permission_lock(target, app) for app in apps.values()):
+            raise HTTPException(400, '管理员和应用所有者的固有权限不可修改')
+        grants = {grant.app_id: grant for grant in db.query(AppAccessGrant).filter(
+            AppAccessGrant.user_id == user_id, AppAccessGrant.app_id.in_(app_ids)).all()}
+        for app_id, permission in changes:
+            grant = grants.get(app_id)
+            if permission == 'none':
+                if grant is not None:
+                    db.delete(grant)
+            elif grant is None:
+                db.add(AppAccessGrant(app_id=app_id, user_id=user_id, can_manage=permission == 'manage'))
+            else:
+                grant.can_manage = permission == 'manage'
+        db.query(AppLaunchTicket).filter(
+            AppLaunchTicket.user_id == user_id, AppLaunchTicket.app_id.in_(app_ids)).delete()
+        db.flush()
+        # Build the result in this transaction; no fallible reads after commit.
+        result = _user_app_permissions(db, target)
+        db.commit()
+    except Exception as error:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        outcome = 'denied' if isinstance(error, HTTPException) and error.status_code == 403 else 'failure'
+        audit_permission(actor, user_id, '', 'none', outcome)
+        if isinstance(error, HTTPException):
+            raise
+        raise HTTPException(500, 'app_permissions_update_failed') from None
+    for app_id, permission in changes:
+        audit_permission(actor, user_id, app_id, permission, 'success')
+    return result
 
 
 @router.put("/users/{user_id}")
@@ -146,23 +552,39 @@ def update_user(
     if not target:
         raise HTTPException(status_code=404, detail="用户不存在")
 
-    if req.role is not None:
-        if req.role not in ("user", "developer", "admin"):
-            raise HTTPException(status_code=400, detail="无效的角色")
-        target.role = req.role
-    if req.display_name is not None:
-        target.display_name = req.display_name[:64]
-    if req.password is not None:
-        password_err = validate_password(req.password)
-        if password_err:
-            raise HTTPException(status_code=400, detail=password_err)
-        target.set_password(req.password)
-        target.password_changed = False
-        target.password_version = (target.password_version or 1) + 1
+    if req.password is not None and user_id == user.id:
+        raise HTTPException(
+            status_code=400,
+            detail="不能通过用户管理修改自己的密码，请使用修改密码功能",
+        )
 
-    db.commit()
-    db.refresh(target)
-    return {"message": "用户信息已更新", "user": target.to_dict()}
+    try:
+        if req.role is not None:
+            if req.role not in ("user", "developer", "admin"):
+                raise HTTPException(status_code=400, detail="无效的角色")
+            target.role = req.role
+        if req.display_name is not None:
+            target.display_name = req.display_name[:64]
+        if req.password is not None:
+            password_err = validate_password(req.password)
+            if password_err:
+                raise HTTPException(status_code=400, detail=password_err)
+            target.set_password(req.password)
+            target.password_changed = False
+            target.password_version = (target.password_version or 1) + 1
+            revoke_user_sessions(
+                db,
+                target.id,
+                reason="admin_password_changed",
+                revoked_by_user_id=user.id,
+            )
+
+        result = {"message": "用户信息已更新", "user": target.to_dict()}
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return result
 
 
 @router.delete("/users/{user_id}")
@@ -204,48 +626,39 @@ def delete_user(
 @router.get("/logs")
 def get_platform_logs(
     lines: int = 200,
+    include_history: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("system_admin")),
     _auth: User = Depends(require_password_changed),
 ):
     """获取平台运行日志（仅管理员）"""
     lines = max(1, min(lines, 5000))
-    log_files = []
-    # 当日平台日志 (格式: platform.YYYY-MM-DD.log)
-    from app.log_utils import today_str, tail_file_lines
+    from app.log_utils import today_str, dated_log_summary
     platform_log_key = f"platform.{today_str()}.log"
-    platform_log_path = os.path.join(settings.logs_dir, platform_log_key)
-    if os.path.exists(platform_log_path):
-        log_files.append((platform_log_key, platform_log_path))
+    platform_summary = dated_log_summary(settings.logs_dir, 'platform', lines, include_history)
+    platform_summary['content'] = public_log_text(platform_summary['content'])
 
-    result = {}
-    for name, path in log_files:
-        tail = tail_file_lines(path, lines)
-        result[name] = {
-            "content": "".join(l + "\n" for l in tail),
-            "total_lines": _count_lines(path),
-            "shown_lines": len(tail),
-        }
-
-    # Also include recent per-app log file entries（仅读取尾部预览）
+    # Also include recent per-app log file entries
     import glob
     per_app_logs = []
-    for log_file in sorted(glob.glob(os.path.join(settings.logs_dir, "*.log"))):
-        basename = os.path.basename(log_file)
-        if basename.startswith("platform.") or basename == "platform.log":
+    from app.log_utils import dated_log_files, tail_file_lines
+    for basename, log_file in dated_log_files(settings.logs_dir, include_history=include_history):
+        if basename.startswith("platform.") or basename.startswith("audit."):
             continue
         try:
-            size_kb = round(os.path.getsize(log_file) / 1024, 1)
-        except OSError:
-            size_kb = 0
-        per_app_logs.append({
-            "file": basename,
-            "size_kb": size_kb,
-            "content_tail": _tail_bytes(log_file, 2000),
-        })
+            content = public_log_text("\n".join(tail_file_lines(log_file, lines)))
+            per_app_logs.append({
+                "file": basename,
+                "size_kb": round(os.path.getsize(log_file) / 1024, 1),
+                "content_tail": content[-2000:] if len(content) > 2000 else content,
+            })
+        except IOError:
+            pass
 
     return {
-        "platform_log": result.get(platform_log_key, {}),
+        "date": today_str(),
+        "platform_log_file": platform_log_key,
+        "platform_log": platform_summary,
         "app_logs": per_app_logs,
     }
 
@@ -271,18 +684,30 @@ def reset_user_password(
     alphabet = string.ascii_letters + string.digits
     new_password = ''.join(secrets.choice(alphabet) for _ in range(16))
 
-    target.set_password(new_password)
-    target.password_changed = False  # 强制下次登录修改密码
-    target.password_version = (target.password_version or 1) + 1  # 旧 token 失效
-    db.commit()
+    target_id = target.id
+    target_username = target.username
+    try:
+        target.set_password(new_password)
+        target.password_changed = False  # 强制下次登录修改密码
+        target.password_version = (target.password_version or 1) + 1
+        revoke_user_sessions(
+            db,
+            target.id,
+            reason="admin_password_reset",
+            revoked_by_user_id=user.id,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
 
     # 注意：绝不将明文密码写入日志
-    logger.info("密码重置成功: user=%s (user_id=%s)", target.username, target.id)
+    logger.info("密码重置成功: user=%s (user_id=%s)", target_username, target_id)
 
     return {
         "message": "密码已重置",
-        "user_id": target.id,
-        "username": target.username,
+        "user_id": target_id,
+        "username": target_username,
         "new_password": new_password,
         "warning": "此密码仅显示一次，请立即保存"
     }
@@ -317,18 +742,15 @@ def get_system_stats(
     except Exception:
         disk_usage = {"error": "无法读取"}
 
-    # 平台运行时间（/proc/uptime 只读一次，同时推导运行时长与启动时间点）
+    # 平台运行时间
     uptime_str = ""
-    started_at = ""
     try:
         with open("/proc/uptime", "r") as f:
             uptime_sec = float(f.read().split()[0])
-        days = int(uptime_sec // 86400)
-        hours = int((uptime_sec % 86400) // 3600)
-        mins = int((uptime_sec % 3600) // 60)
-        uptime_str = f"{days}天 {hours}小时 {mins}分钟"
-        started_at_dt = datetime.datetime.now() - datetime.timedelta(seconds=uptime_sec)
-        started_at = started_at_dt.strftime("%Y-%m-%d %H:%M:%S")
+            days = int(uptime_sec // 86400)
+            hours = int((uptime_sec % 86400) // 3600)
+            mins = int((uptime_sec % 3600) // 60)
+            uptime_str = f"{days}天 {hours}小时 {mins}分钟"
     except Exception:
         uptime_str = "N/A"
 
@@ -340,7 +762,17 @@ def get_system_stats(
         if os.path.exists(audit_path):
             with open(audit_path, "r", encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
-                recent_audit = [l.strip() for l in lines[-5:]]
+                recent_audit = [public_log_line(line.strip()) for line in lines[-5:]]
+    except Exception:
+        pass
+
+    # 启动时间点
+    started_at = ""
+    try:
+        with open("/proc/uptime", "r") as f:
+            sec = float(f.read().split()[0])
+            started_at_dt = datetime.datetime.now() - datetime.timedelta(seconds=sec)
+            started_at = started_at_dt.strftime("%Y-%m-%d %H:%M:%S")
     except Exception:
         pass
 
@@ -356,13 +788,14 @@ def get_system_stats(
     }
 
 
+@router.get("/system-performance")
 @router.get("/memory-stats")
 def get_memory_stats(
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("system_admin")),
     _auth: User = Depends(require_password_changed),
 ):
-    """内存统计：系统 / 平台 / 各微应用 RSS 与上限（仅管理员）"""
+    """系统 CPU 和内存，以及平台和各微应用内存（仅管理员）。"""
     from app.models.app import MicroApp
 
     # 系统内存（/proc/meminfo，KB → MB）
@@ -401,7 +834,7 @@ def get_memory_stats(
         })
 
     return {
-        "system": system,
+        "system": {**system, "cpu_percent": system_cpu.sample()},
         "platform": {"rss_mb": platform_rss_mb},
         "apps": apps,
     }
@@ -410,35 +843,32 @@ def get_memory_stats(
 @router.get("/audit-logs")
 def get_audit_logs(
     lines: int = 200,
+    include_history: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("system_admin")),
     _auth: User = Depends(require_password_changed),
 ):
     """获取审计日志（仅管理员）"""
     lines = max(1, min(lines, 5000))
-    from app.log_utils import today_str, tail_file_lines
+    from app.log_utils import today_str
     audit_key = f"audit.{today_str()}.log"
-    audit_path = os.path.join(settings.logs_dir, audit_key)
-
-    result = {"content": "", "total_lines": 0}
-    if os.path.exists(audit_path):
-        tail = tail_file_lines(audit_path, lines)
-        result = {
-            "content": "".join(l + "\n" for l in tail),
-            "total_lines": _count_lines(audit_path),
-        }
+    from app.log_utils import dated_log_summary
+    result = dated_log_summary(settings.logs_dir, 'audit', lines, include_history)
+    result['content'] = public_log_text(result['content'])
 
     # 列出所有历史审计日志文件
     import glob
     history = []
-    for fp in sorted(glob.glob(os.path.join(settings.logs_dir, "audit.*.log")), reverse=True):
-        basename = os.path.basename(fp)
+    from app.log_utils import dated_log_files
+    for basename, fp in reversed(dated_log_files(settings.logs_dir, "audit", include_history)):
         try:
             size_kb = round(os.path.getsize(fp) / 1024, 1)
         except OSError:
             size_kb = 0
         history.append({"file": basename, "size_kb": size_kb})
     result["history"] = history
+    result["date"] = today_str()
+    result["file"] = audit_key
 
     return result
 
@@ -449,6 +879,20 @@ UPGRADE_DIR = os.path.join(settings.data_dir, "upgrades")
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # 升级包大小上限
 MAX_UPGRADE_UPLOAD_SIZE = 200 * 1024 * 1024  # 200MB
+from app.services.update_jobs import DEFAULT_JOB_ROOT
+UPDATE_JOB_ROOT = DEFAULT_JOB_ROOT
+
+
+def _upgrade_subdir(name: str) -> str:
+    root = os.path.abspath(UPGRADE_DIR)
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    if os.path.islink(root) or not os.path.isdir(root):
+        raise RuntimeError("upgrade_storage_unsafe")
+    target = os.path.join(root, name)
+    os.makedirs(target, mode=0o700, exist_ok=True)
+    if os.path.islink(target) or not os.path.isdir(target) or os.path.commonpath((root, os.path.abspath(target))) != root:
+        raise RuntimeError("upgrade_storage_unsafe")
+    return target
 
 
 def _safe_mtime(path: str) -> float:
@@ -456,39 +900,6 @@ def _safe_mtime(path: str) -> float:
     try:
         return os.path.getmtime(path)
     except OSError:
-        return 0
-
-
-def _count_lines(path: str) -> int:
-    """流式统计文件行数（避免把整个文件读入内存）"""
-    try:
-        with open(path, "rb") as f:
-            return sum(1 for _ in f)
-    except OSError:
-        return 0
-
-
-def _tail_bytes(path: str, n: int) -> str:
-    """读取文件末尾至多 n 字节并解码（用于日志预览）"""
-    try:
-        with open(path, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            size = f.tell()
-            f.seek(max(0, size - n))
-            return f.read().decode("utf-8", errors="replace")
-    except OSError:
-        return ""
-
-
-def _parse_proc_statm(content: str) -> int:
-    """解析 /proc/<pid>/statm 文本，返回 RSS KB；格式异常返回 0"""
-    try:
-        parts = content.split()
-        if len(parts) < 2:
-            return 0
-        resident_pages = int(parts[1])
-        return resident_pages * os.sysconf("SC_PAGE_SIZE") // 1024
-    except (ValueError, OSError):
         return 0
 
 
@@ -535,8 +946,8 @@ def _create_project_snapshot(version: str) -> dict:
     import tarfile
     timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
     filename = f"snapshot_{version}_{timestamp}.tar.gz"
-    filepath = os.path.join(UPGRADE_DIR, filename)
-    os.makedirs(UPGRADE_DIR, exist_ok=True)
+    snapshot_dir = _upgrade_subdir("snapshots")
+    filepath = os.path.join(snapshot_dir, filename)
 
     skip_names = {
         # 缓存/版本库/构建产物
@@ -571,7 +982,8 @@ def list_rollback_versions(
     import glob
     snapshots = []
     # 按文件修改时间倒序（最新创建的排最前）
-    snapshot_files = glob.glob(os.path.join(UPGRADE_DIR, "snapshot_*.tar.gz"))
+    snapshot_dir = _upgrade_subdir("snapshots")
+    snapshot_files = glob.glob(os.path.join(snapshot_dir, "snapshot_*.tar.gz"))
     snapshot_files.sort(key=_safe_mtime, reverse=True)
     for fp in snapshot_files:
         basename = os.path.basename(fp)
@@ -597,113 +1009,41 @@ def list_rollback_versions(
             "size_kb": sz,
         })
 
-    # 清理超过 9 个的旧快照
-    if len(snapshots) > 9:
-        for old_fp in [s["file"] for s in snapshots[9:]]:
-            old_path = os.path.join(UPGRADE_DIR, old_fp)
-            try:
-                os.remove(old_path)
-                logger.info(f"清理旧快照: {old_fp}")
-            except OSError:
-                pass
-
     return {"snapshots": snapshots[:9]}
 
 
 @router.post("/upgrade/rollback")
 def execute_rollback(
-    req: RollbackRequest,
+    req: dict,
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("system_admin")),
     _auth: User = Depends(require_password_changed),
 ):
-    """从指定快照文件恢复项目文件（回滚）"""
-    import tarfile
-    snapshot_file = req.file
-    if not snapshot_file:
-        raise HTTPException(status_code=400, detail="未指定快照文件")
-    if os.path.basename(snapshot_file) != snapshot_file:
-        raise HTTPException(status_code=400, detail="快照文件名不合法")
+    """Require the isolated updater for code rollback."""
+    raise HTTPException(status_code=503, detail="代码回滚需要独立更新服务")
 
-    snapshot_path = os.path.join(UPGRADE_DIR, snapshot_file)
-    if not os.path.exists(snapshot_path):
-        raise HTTPException(status_code=404, detail="快照文件不存在")
 
-    # 回滚前反向备份即将被覆盖的文件
-    ts = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
-    reverse_dir = os.path.join(UPGRADE_DIR, f"pre_rollback_{ts}")
-    os.makedirs(reverse_dir, exist_ok=True)
-
-    try:
-        restored_count = 0
-        with tarfile.open(snapshot_path, 'r:gz') as tar:
-            safe_members = list(filter_tar_members(tar.getmembers()))
-            for member in safe_members:
-                target = os.path.normpath(os.path.join(PROJECT_ROOT, member.name))
-                if not is_within(PROJECT_ROOT, target):
-                    continue
-                if os.path.isfile(target):
-                    bk = os.path.join(reverse_dir, member.name)
-                    os.makedirs(os.path.dirname(bk), exist_ok=True)
-                    shutil.copy2(target, bk)
-                restored_count += 1
-            tar.extractall(PROJECT_ROOT, members=safe_members)
-
-        msg = f"已从 {snapshot_file} 恢复，共 {restored_count} 个文件"
-        logger.info(f"回滚成功: {msg}，回滚前备份: {os.path.basename(reverse_dir)}")
-        return {
-            "message": msg,
-            "snapshot": snapshot_file,
-            "restored_count": restored_count,
-            "reverse_backup": os.path.basename(reverse_dir),
-        }
-    except Exception as e:
-        logger.error(f"回滚失败: {e}")
-        raise HTTPException(status_code=500, detail=f"回滚失败: {str(e)}")
 @router.post("/restart")
 def restart_service(
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("system_admin")),
     _auth: User = Depends(require_password_changed),
 ):
-    """重启微舱服务（尝试 systemd / supervisor / SIGTERM）"""
-    import threading, time, subprocess, signal, os
-
-    def _do_restart():
-        time.sleep(1)
-        # 尝试 systemd
-        try:
-            subprocess.run(["systemctl", "restart", "microcapsule"], check=True, timeout=10)
-            return
-        except Exception:
-            pass
-        # 尝试 supervisor
-        try:
-            subprocess.run(["supervisorctl", "restart", "microcapsule"], check=True, timeout=10)
-            return
-        except Exception:
-            pass
-        # 最后手段：向自身发 SIGTERM，依赖 systemd Restart=always / 进程管理器自动拉起。
-        # 不能 kill 父进程：systemd 部署下父进程是 PID 1（非 root 无权且无意义）。
-        try:
-            os.kill(os.getpid(), signal.SIGTERM)
-        except Exception:
-            pass
-
-    threading.Thread(target=_do_restart, daemon=True).start()
-    return {"message": "服务正在重启，请稍候（约 5-10 秒）"}
+    """Require the isolated updater for service control."""
+    raise HTTPException(status_code=503, detail="服务重启需要独立更新服务")
 
 
 
 def _cleanup_upgrade_packages(keep_count: int = 16):
-    """清理旧的升级包文件，只保留最新的 keep_count 个"""
+    """清理升级包及自动备份；保留最近恢复点。"""
+    from app.services.upgrades import prune_backups
+    prune_backups(UPGRADE_DIR)
+    prune_backups(_upgrade_subdir("snapshots"))
     import glob
     files = []
-    for fp in glob.glob(os.path.join(UPGRADE_DIR, "*")):
+    for fp in glob.glob(os.path.join(_upgrade_subdir("packages"), "*")):
         basename = os.path.basename(fp)
         if not os.path.isfile(fp):
-            continue
-        if basename.startswith("snapshot_") or basename.startswith("backup_") or basename.startswith("pre_rollback_"):
             continue
         files.append((os.path.getmtime(fp), fp))
     files.sort(key=lambda x: x[0], reverse=True)
@@ -715,6 +1055,110 @@ def _cleanup_upgrade_packages(keep_count: int = 16):
             pass
 
 
+def _remove_uploaded_package(path: str | None) -> None:
+    """Best-effort removal of exactly one request-owned regular package."""
+    if not path:
+        return
+    try:
+        package_dir = os.path.abspath(_upgrade_subdir("packages"))
+        candidate = os.path.abspath(path)
+        if (os.path.dirname(candidate) != package_dir
+                or not os.path.basename(candidate).startswith("package_")):
+            raise OSError("unsafe cleanup target")
+        info = os.lstat(candidate)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError("unsafe cleanup type")
+        os.unlink(candidate)
+    except FileNotFoundError:
+        return
+    except OSError:
+        logger.warning("upgrade package cleanup failed code=upload_package_cleanup_failed")
+
+
+def _queue_uploaded_upgrade(file_path, safe_name, file_size, version, description, db, user):
+    """Verify an upload and durably hand it to the isolated root updater."""
+    import tempfile
+    from pathlib import Path
+    from app.services.upgrades import stage_archive
+    from app.services.release_trust import DEFAULT_TRUST_DIR, TrustStore
+    from app.services.update_jobs import (
+        ActiveUpdateJobError,
+        JobStateError,
+        abort_unready_job,
+        prepare_update_job,
+        publish_update_job,
+    )
+
+    prepared = None
+    upgrade_id = None
+    upgrade = PlatformUpgrade(
+        version=version, file_name=safe_name, file_size=file_size,
+        description=description, uploaded_by=user.id, status="preflighting",
+        phase="preflight", safe_message="正在验证升级包",
+    )
+    try:
+        db.add(upgrade)
+        db.flush()
+        upgrade_id = upgrade.id
+        db.commit()
+        with tempfile.TemporaryDirectory(prefix="upgrade-stage-", dir=_upgrade_subdir("staging")) as stage:
+            verified = stage_archive(file_path, stage, TrustStore.load(DEFAULT_TRUST_DIR))
+        if verified.version != version:
+            raise ValueError("release version does not match request")
+        prepared = prepare_update_job(
+            Path(file_path), verified, upgrade_id=upgrade_id, version=version,
+            description=description, uploaded_by=user.id, root=UPDATE_JOB_ROOT,
+        )
+        upgrade.file_name = "release.pkg"
+        upgrade.status = "queued"
+        upgrade.phase = "queued"
+        upgrade.safe_message = "升级任务已排队"
+        upgrade.task_id = prepared.task_id
+        db.commit()
+        response = {
+            "message": "升级包已验证并排队，将由独立更新服务处理",
+            "task_id": prepared.task_id,
+            "upgrade": upgrade.to_dict(),
+        }
+        publish_update_job(prepared)
+    except ActiveUpdateJobError:
+        db.rollback()
+        if prepared is not None:
+            abort_unready_job(prepared)
+        try:
+            failed = db.get(PlatformUpgrade, upgrade_id)
+            if failed is not None:
+                failed.status = "failed"; failed.phase = "failed"
+                failed.safe_message = "已有升级正在处理"
+                failed.finished_at = datetime.datetime.now(datetime.timezone.utc)
+                db.commit()
+        except Exception:
+            db.rollback()
+        raise HTTPException(status_code=409, detail="已有升级正在处理") from None
+    except Exception:
+        db.rollback()
+        if prepared is not None:
+            try:
+                abort_unready_job(prepared)
+            except JobStateError:
+                logger.error("update job cleanup failed code=job_cleanup_failed")
+        if upgrade_id is not None:
+            try:
+                failed = db.get(PlatformUpgrade, upgrade_id)
+                if failed is not None:
+                    failed.status = "failed"
+                    failed.phase = "failed"
+                    failed.safe_message = "升级任务排队失败"
+                    failed.finished_at = datetime.datetime.now(datetime.timezone.utc)
+                    db.commit()
+            except Exception:
+                db.rollback()
+                logger.error("update job database recovery failed code=job_db_recovery_failed")
+        logger.warning("upgrade queue failed code=queue_failed")
+        raise HTTPException(status_code=400, detail="升级包验证或排队失败") from None
+    return response
+
+
 @router.post("/upgrade/backup")
 def create_manual_backup(
     db: Session = Depends(get_db),
@@ -722,18 +1166,23 @@ def create_manual_backup(
     _auth: User = Depends(require_password_changed),
 ):
     """手动创建项目快照备份（一键备份）"""
+    from app.services.upgrades import UPGRADE_LOCK
+    if not UPGRADE_LOCK.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail='已有升级或备份正在处理')
     version_label = "manual"
     try:
         result = _create_project_snapshot(version_label)
         # 清理旧的升级包和快照
         _cleanup_upgrade_packages(keep_count=16)
         return {"message": "备份成功", "snapshot": result}
-    except Exception as e:
-        logger.error(f"手动备份失败: {e}")
-        raise HTTPException(status_code=500, detail=f"备份失败: {str(e)}")
+    except Exception:
+        logger.error("手动备份失败 code=backup_failed")
+        raise HTTPException(status_code=500, detail="backup_failed") from None
+    finally:
+        UPGRADE_LOCK.release()
 
 
-@router.post("/upgrade/upload")
+@router.post("/upgrade/upload", status_code=202)
 async def upload_upgrade(
     file: UploadFile = File(...),
     version: str = Form(...),
@@ -749,105 +1198,26 @@ async def upload_upgrade(
         raise HTTPException(status_code=400, detail="仅支持 .tar.gz / .zip / .tgz / .tar 格式")
     if not re.match(r"^[A-Za-z0-9._-]{1,32}$", version or ""):
         raise HTTPException(status_code=400, detail="版本号不合法（仅支持字母/数字/./_/-，1-32 位）")
+    if not isinstance(description, str) or len(description) > 256 or any(ord(char) < 32 for char in description):
+        raise HTTPException(status_code=400, detail="升级说明不合法（最多 256 个可显示字符）")
 
-    os.makedirs(UPGRADE_DIR, exist_ok=True)
+    package_dir = _upgrade_subdir("packages")
 
-    safe_name = f"{version}_{original_filename}"
-    file_path = os.path.join(UPGRADE_DIR, safe_name)
-
-    content_bytes = await file.read(MAX_UPGRADE_UPLOAD_SIZE + 1)
-    if len(content_bytes) > MAX_UPGRADE_UPLOAD_SIZE:
-        raise HTTPException(status_code=413, detail="升级包大小不能超过 200MB")
-    # 文件头校验，防止伪装扩展名的文件
-    if original_filename.endswith(".zip") and not content_bytes.startswith(b"PK"):
-        raise HTTPException(status_code=400, detail="不是有效的 ZIP 文件（文件头校验失败）")
-    if original_filename.endswith((".tar.gz", ".tgz")) and not content_bytes.startswith(b"\x1f\x8b"):
-        raise HTTPException(status_code=400, detail="不是有效的 gzip 压缩文件（文件头校验失败）")
-    if original_filename.endswith(".tar") and not content_bytes[257:262] == b"ustar":
-        raise HTTPException(status_code=400, detail="不是有效的 tar 文件（文件头校验失败）")
-    with open(file_path, "wb") as f:
-        f.write(content_bytes)
-
-    upgrade = PlatformUpgrade(
-        version=version,
-        file_name=safe_name,
-        file_size=len(content_bytes),
-        description=description,
-        uploaded_by=user.id,
-        status="pending",
-    )
-    db.add(upgrade)
-    db.commit()
-    db.refresh(upgrade)
-
-    # 自动解压覆盖项目文件
+    from app.services.operations import save_upload
+    import uuid
+    extension = ".tar.gz" if original_filename.endswith((".tar.gz", ".tgz")) else os.path.splitext(original_filename)[1]
+    safe_name = f"package_{uuid.uuid4().hex}{extension}"
+    file_path = os.path.join(package_dir, safe_name)
     try:
-        # 检查项目目录是否可写
-        test_file = os.path.join(PROJECT_ROOT, ".upgrade_write_test")
         try:
-            with open(test_file, "w") as tf:
-                tf.write("")
-            os.remove(test_file)
-        except (IOError, OSError):
-            raise PermissionError(
-                f"项目目录 {PROJECT_ROOT} 不可写。请先在服务器上执行: sudo chown -R $(stat -c '%u:%g' {PROJECT_ROOT}) {PROJECT_ROOT} 2>/dev/null || sudo chmod -R u+w {PROJECT_ROOT}"
-            )
-
-        upgrade.status = "applying"
-        db.commit()
-
-        # 备份即将被覆盖的文件
-        backup_dir = os.path.join(UPGRADE_DIR, f"backup_{version}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}")
-
-        if original_filename.endswith(".zip"):
-            with zipfile.ZipFile(file_path, 'r') as zf:
-                safe_names = list(filter_zip_names(zf.namelist()))
-                if "app/main.py" not in {n.lstrip("./") for n in safe_names}:
-                    raise ValueError("升级包缺少 app/main.py，已取消应用")
-                for name in safe_names:
-                    target_path = os.path.normpath(os.path.join(PROJECT_ROOT, name))
-                    if os.path.isfile(target_path):
-                        bk = os.path.join(backup_dir, name)
-                        os.makedirs(os.path.dirname(bk), exist_ok=True)
-                        shutil.copy2(target_path, bk)
-                zf.extractall(PROJECT_ROOT, members=safe_names)
-        elif original_filename.endswith((".tar.gz", ".tgz", ".tar")):
-            mode = 'r:gz' if original_filename.endswith(('.tar.gz', '.tgz')) else 'r'
-            with tarfile.open(file_path, mode) as tf:
-                safe_members = list(filter_tar_members(tf.getmembers()))
-                if "app/main.py" not in {m.name.lstrip("./") for m in safe_members}:
-                    raise ValueError("升级包缺少 app/main.py，已取消应用")
-                for member in safe_members:
-                    target_path = os.path.normpath(os.path.join(PROJECT_ROOT, member.name))
-                    if os.path.isfile(target_path):
-                        bk = os.path.join(backup_dir, member.name)
-                        os.makedirs(os.path.dirname(bk), exist_ok=True)
-                        shutil.copy2(target_path, bk)
-                tf.extractall(PROJECT_ROOT, members=safe_members)
-
-        # 创建完整项目快照，用于版本回滚
-        try:
-            _create_project_snapshot(version)
-        except Exception as snap_e:
-            logger.warning(f"创建项目快照失败（不影响升级）: {snap_e}")
-
-        upgrade.status = "applied"
-        db.commit()
-        logger.info(f"平台升级 v{version} 已自动解压覆盖到 {PROJECT_ROOT}，备份: {backup_dir}")
-    except PermissionError as e:
-        upgrade.status = "failed"
-        db.commit()
-        logger.error(f"平台升级 v{version} 权限不足: {e}")
-        raise HTTPException(status_code=500, detail=f"权限不足，无法自动解压。请先修复目录权限:\n\n  sudo chown -R $(whoami) {PROJECT_ROOT}\n\n或手动解压:\n  cd {PROJECT_ROOT} && unzip -o {file_path}\n  supervisorctl restart microcapsule")
-    except Exception as e:
-        upgrade.status = "failed"
-        db.commit()
-        logger.error(f"平台升级 v{version} 自动解压失败: {e}")
-        raise HTTPException(status_code=500, detail=f"升级包解压失败: {e}")
-
-    # 清理旧的升级包和快照
-    _cleanup_upgrade_packages(keep_count=16)
-    return {"message": "升级包上传并自动解压成功", "upgrade": upgrade.to_dict()}
+            file_size = await save_upload(file, file_path, MAX_UPGRADE_UPLOAD_SIZE)
+        except ValueError as error:
+            raise HTTPException(status_code=413, detail=str(error))
+        except RuntimeError as error:
+            raise HTTPException(status_code=507, detail=str(error))
+        return _queue_uploaded_upgrade(file_path, safe_name, file_size, version, description, db, user)
+    finally:
+        _remove_uploaded_package(file_path)
 
 
 @router.get("/upgrade/list")
@@ -868,4 +1238,38 @@ def list_upgrades(
         .limit(page_size)
         .all()
     )
-    return {"total": total, "items": [u.to_dict() for u in items]}
+    from app.services.update_jobs import JobStateError, read_job_status
+
+    result = []
+    for upgrade in items:
+        item = upgrade.to_dict()
+        if upgrade.task_id:
+            try:
+                status = read_job_status(upgrade.task_id, root=UPDATE_JOB_ROOT)
+            except JobStateError:
+                item["phase"] = "status_unavailable"
+            else:
+                item["phase"] = status["phase"]
+                item["safe_message"] = status["message"]
+        result.append(item)
+    return {"total": total, "items": result}
+
+
+@router.get("/upgrade/jobs/{task_id}")
+def get_upgrade_job_status(
+    task_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    """Read only the status bound to the requested durable task ID."""
+    from app.services.update_jobs import JobStateError, read_job_status
+
+    upgrade = db.query(PlatformUpgrade).filter(PlatformUpgrade.task_id == task_id).first()
+    if upgrade is None:
+        raise HTTPException(status_code=404, detail="升级任务不存在")
+    try:
+        status_value = read_job_status(task_id, root=UPDATE_JOB_ROOT)
+    except JobStateError:
+        raise HTTPException(status_code=409, detail="升级任务状态暂不可用") from None
+    return {"task_id": task_id, "status": status_value, "upgrade": upgrade.to_dict()}

@@ -5,6 +5,7 @@
 """
 import io
 import base64
+import copy
 import datetime
 import hashlib
 import hmac
@@ -12,12 +13,15 @@ import json
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import time
 import types
 import unittest
 import zipfile
+import importlib.util
+from unittest import mock
 
 
 def _install_stub(name, obj=None):
@@ -107,8 +111,27 @@ def _stub_third_party():
     orm = types.ModuleType("sqlalchemy.orm")
     orm.Session = object
     orm.sessionmaker = lambda *a, **k: object
+    class Mapped:
+        def __class_getitem__(cls, item):
+            return cls
+    orm.Mapped = Mapped
+    orm.mapped_column = lambda *args, **kwargs: None
     sqlalchemy = types.ModuleType("sqlalchemy")
     sqlalchemy.orm = orm
+    def unexpected_update(table):
+        raise AssertionError('Docker database mutations require the real SQLite lifecycle suite')
+    sqlalchemy.update = unexpected_update
+    sqlalchemy.ForeignKey = lambda *args, **kwargs: None
+    sqlalchemy.or_ = lambda *args, **kwargs: None
+    sqlalchemy.String = lambda *args, **kwargs: None
+    sqlalchemy.Integer = object
+    sqlalchemy.Float = object
+    sqlalchemy.DateTime = lambda *args, **kwargs: None
+    sqlalchemy.Index = lambda *args, **kwargs: None
+    sqlalchemy.func = types.SimpleNamespace(now=lambda: None)
+    sqlalchemy.Text = object
+    sqlalchemy.Boolean = object
+    sqlalchemy.Enum = lambda *args, **kwargs: None
     _install_stub("sqlalchemy", sqlalchemy)
     _install_stub("sqlalchemy.orm", orm)
 
@@ -123,6 +146,7 @@ def _stub_third_party():
         logs_dir=tempfile.gettempdir(),
         uploads_dir=tempfile.gettempdir(),
         data_dir=tempfile.gettempdir(),
+        docker_enabled=False,
         default_max_memory_mb=2048,
         default_max_cpu_time_s=300,
         static_scan_enabled=True,
@@ -133,6 +157,7 @@ def _stub_third_party():
     _install_stub("app.config", app_config)
 
     app_database = types.ModuleType("app.database")
+    app_database.Base = type("Base", (), {})
     app_database.get_db = lambda: None
     app_database.engine = None
     app_database.utcnow = lambda: None
@@ -146,6 +171,9 @@ def _stub_third_party():
     app_models_app = types.ModuleType("app.models.app")
     app_models_app.MicroApp = object
     app_models_app.AppLog = object
+    app_models_app.AppUploadRecord = object
+    app_models_app.AppAccessGrant = object
+    app_models_app.AppLaunchTicket = object
     _install_stub("app.models.app", app_models_app)
 
     app_models_task = types.ModuleType("app.models.task")
@@ -191,6 +219,20 @@ from app.services.sandbox import (  # noqa: E402
     parse_cgroup_path,
     SECCOMP_BLOCKED_X86_64,
     SECCOMP_RET_ALLOW,
+)
+from app.services.container_bundle import (  # noqa: E402
+    ContainerBundleError,
+    extract_container_image,
+    validate_container_bundle,
+)
+from app.services.app_lifecycle import (  # noqa: E402
+    get_app_runtime_logs,
+    get_app_runtime_status,
+    remove_app_runtime,
+    recover_app_runtime,
+    restart_app_runtime,
+    start_app_runtime,
+    stop_app_runtime,
 )
 
 
@@ -278,7 +320,7 @@ class TestSnapshotWalk(unittest.TestCase):
 
 class TestMemoryHelpers(unittest.TestCase):
     def test_parse_proc_statm(self):
-        from app.api.admin import _parse_proc_statm
+        from app.api.common import _parse_proc_statm
         # 格式: size resident shared text lib data dt  (单位: 页)
         self.assertEqual(
             _parse_proc_statm("100 200 300 400 500 600 700"),
@@ -287,6 +329,68 @@ class TestMemoryHelpers(unittest.TestCase):
         self.assertEqual(_parse_proc_statm("garbage"), 0)
         self.assertEqual(_parse_proc_statm(""), 0)
         self.assertEqual(_parse_proc_statm("100"), 0)  # 字段不足
+
+
+class TestOCIPersistence(unittest.TestCase):
+    def test_app_to_dict_includes_oci_fields(self):
+        stub = sys.modules.pop("app.models.app")
+        try:
+            from app.models.app import MicroApp
+            app = object.__new__(MicroApp)
+            app.id = 1
+            app.app_id = "demo"
+            app.name = "Demo"
+            app.version = "1.0.0"
+            app.description = ""
+            app.owner_id = 1
+            app.status = "stopped"
+            app.max_memory_mb = 512
+            app.max_cpu_time_s = 300
+            app.pid = -1
+            app.port = 0
+            app.runtime_config = "{}"
+            app.runtime_env = ""
+            app.created_at = None
+            app.updated_at = None
+            app.runtime_type = "oci"
+            app.image_ref = "localhost/demo:1.0.0"
+            app.container_id = "abc"
+            app.container_port = 8080
+            app.max_cpu = 1.0
+            result = app.to_dict()
+        finally:
+            sys.modules["app.models.app"] = stub
+
+        self.assertEqual(result["runtime_type"], "oci")
+        self.assertEqual(result["image_ref"], "localhost/demo:1.0.0")
+        self.assertEqual(result["container_id"], "abc")
+        self.assertEqual(result["container_port"], 8080)
+        self.assertEqual(result["max_cpu"], 1.0)
+
+    def test_settings_read_container_configuration(self):
+        module_path = os.path.join(
+            os.path.dirname(__file__), "..", "app", "config.py"
+        )
+        spec = importlib.util.spec_from_file_location("oci_config_under_test", module_path)
+        module = importlib.util.module_from_spec(spec)
+        config_dir = tempfile.mkdtemp()
+        config_path = os.path.join(config_dir, "config.ini")
+        try:
+            with open(config_path, "w") as config_file:
+                config_file.write("[server]\nsecret_key = configured-test-key\n\n"
+                                  "[containers]\nenabled = false\nbinary = podman\n"
+                                  "upload_max_bytes = 1024\npids_limit = 64\n"
+                                  "startup_timeout_s = 12\n")
+            with mock.patch.dict(os.environ, {"MICROCAPSULE_CONFIG_FILE": config_path}):
+                spec.loader.exec_module(module)
+            settings = module.settings
+            self.assertFalse(settings.containers_enabled)
+            self.assertEqual(settings.container_binary, "podman")
+            self.assertEqual(settings.container_upload_max_bytes, 1024)
+            self.assertEqual(settings.container_pids_limit, 64)
+            self.assertEqual(settings.container_startup_timeout_s, 12)
+        finally:
+            shutil.rmtree(config_dir, ignore_errors=True)
 
 
 class TestArchiveSafety(unittest.TestCase):
@@ -467,6 +571,675 @@ class TestZipLimits(unittest.TestCase):
             check_zip_limits(infos)
 
 
+class TestContainerBundle(unittest.TestCase):
+    """OCI bundle validation must complete before any archive is extracted."""
+
+    def setUp(self):
+        self._paths = []
+        self._dirs = []
+
+    def tearDown(self):
+        for path in self._paths:
+            if os.path.exists(path):
+                os.remove(path)
+        for directory in self._dirs:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    def valid_config(self, **overrides):
+        config = {
+            "app_id": "demo",
+            "name": "Demo",
+            "version": "1.0.0",
+            "runtime": "oci",
+            "image": "localhost/demo:1.0.0",
+            "container_port": 8080,
+            "max_memory_mb": 512,
+            "max_cpu": 1.0,
+            "read_only": True,
+        }
+        config.update(overrides)
+        return config
+
+    def _raw_zip(self, members, compression=zipfile.ZIP_STORED):
+        fd, path = tempfile.mkstemp(suffix=".zip")
+        os.close(fd)
+        self._paths.append(path)
+        with zipfile.ZipFile(path, "w", compression=compression) as zf:
+            for name, data in members.items():
+                zf.writestr(name, data)
+        return path
+
+    def _bundle(self, config, image, extra=None):
+        members = {
+            "config.json": json.dumps(config).encode("utf-8"),
+            "image.tar": image,
+        }
+        members.update(extra or {})
+        return self._raw_zip(members)
+
+    def test_valid_bundle(self):
+        path = self._bundle(self.valid_config(), b"oci archive")
+        config = validate_container_bundle(path)
+        self.assertEqual(config.app_id, "demo")
+        self.assertEqual(config.container_port, 8080)
+        self.assertEqual(config.description, "")
+
+    def test_rejects_extra_member(self):
+        path = self._bundle(self.valid_config(), b"image", extra={"evil.sh": b"x"})
+        with self.assertRaisesRegex(ContainerBundleError, "config.json.*image.tar"):
+            validate_container_bundle(path)
+
+    def test_rejects_path_traversal(self):
+        path = self._raw_zip({"config.json": b"{}", "../image.tar": b"x"})
+        with self.assertRaises(ContainerBundleError):
+            validate_container_bundle(path)
+
+    def test_rejects_invalid_image_reference(self):
+        config = self.valid_config(image="demo;touch /tmp/pwned")
+        with self.assertRaisesRegex(ContainerBundleError, "image"):
+            validate_container_bundle(self._bundle(config, b"x"))
+
+    def test_rejects_missing_members(self):
+        for members in (
+            {"config.json": json.dumps(self.valid_config()).encode("utf-8")},
+            {"image.tar": b"image"},
+        ):
+            with self.subTest(members=tuple(members)):
+                with self.assertRaisesRegex(ContainerBundleError, "config.json.*image.tar"):
+                    validate_container_bundle(self._raw_zip(members))
+
+    def test_rejects_symlink_member(self):
+        fd, path = tempfile.mkstemp(suffix=".zip")
+        os.close(fd)
+        self._paths.append(path)
+        with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_STORED) as zf:
+            zf.writestr("config.json", json.dumps(self.valid_config()).encode("utf-8"))
+            image = zipfile.ZipInfo("image.tar")
+            image.external_attr = 0o120777 << 16
+            zf.writestr(image, b"target")
+        with self.assertRaisesRegex(ContainerBundleError, "symlink"):
+            validate_container_bundle(path)
+
+    def test_rejects_non_oci_runtime(self):
+        with self.assertRaisesRegex(ContainerBundleError, "runtime"):
+            validate_container_bundle(self._bundle(self.valid_config(runtime="python"), b"x"))
+
+    def test_rejects_out_of_range_ports(self):
+        for port in (0, 65536):
+            with self.subTest(port=port):
+                with self.assertRaisesRegex(ContainerBundleError, "container_port"):
+                    validate_container_bundle(self._bundle(self.valid_config(container_port=port), b"x"))
+
+    def test_rejects_out_of_range_memory(self):
+        for memory_mb in (63, 32769):
+            with self.subTest(memory_mb=memory_mb):
+                with self.assertRaisesRegex(ContainerBundleError, "max_memory_mb"):
+                    validate_container_bundle(self._bundle(self.valid_config(max_memory_mb=memory_mb), b"x"))
+
+    def test_rejects_out_of_range_cpu(self):
+        for max_cpu in (0.09, 64.1):
+            with self.subTest(max_cpu=max_cpu):
+                with self.assertRaisesRegex(ContainerBundleError, "max_cpu"):
+                    validate_container_bundle(self._bundle(self.valid_config(max_cpu=max_cpu), b"x"))
+
+    def test_rejects_non_finite_cpu(self):
+        with self.assertRaises(ContainerBundleError):
+            validate_container_bundle(
+                self._bundle(self.valid_config(max_cpu=float("nan")), b"x")
+            )
+
+    def test_rejects_malformed_json(self):
+        path = self._raw_zip({"config.json": b"{", "image.tar": b"image"})
+        with self.assertRaisesRegex(ContainerBundleError, "config.json"):
+            validate_container_bundle(path)
+
+    def test_rejects_excessive_file_count(self):
+        extra = {f"extra-{index}": b"x" for index in range(4999)}
+        with self.assertRaisesRegex(ContainerBundleError, "file count"):
+            validate_container_bundle(self._bundle(self.valid_config(), b"image", extra))
+
+    def test_rejects_excessive_total_size(self):
+        path = self._bundle(self.valid_config(), b"image")
+        with zipfile.ZipFile(path) as zf:
+            infos = zf.infolist()
+        inflated_image = copy.copy(infos[1])
+        inflated_image.file_size = 513 * 1024 * 1024
+        inflated_image.compress_size = 513 * 1024 * 1024
+        infos[1] = inflated_image
+        with mock.patch("app.services.container_bundle.zipfile.ZipFile.infolist", return_value=infos):
+            with self.assertRaisesRegex(ContainerBundleError, "total size"):
+                validate_container_bundle(path)
+
+    def test_rejects_excessive_compression_ratio(self):
+        path = self._raw_zip(
+            {
+                "config.json": json.dumps(self.valid_config()).encode("utf-8"),
+                "image.tar": b"0" * (2 * 1024 * 1024),
+            },
+            compression=zipfile.ZIP_DEFLATED,
+        )
+        with self.assertRaisesRegex(ContainerBundleError, "compression ratio"):
+            validate_container_bundle(path)
+
+    def test_extracts_image_atomically(self):
+        path = self._bundle(self.valid_config(), b"oci archive")
+        target_dir = tempfile.mkdtemp()
+        self._dirs.append(target_dir)
+        target = os.path.join(target_dir, "image.tar")
+        with open(target, "wb") as output:
+            output.write(b"old image")
+        extract_container_image(path, target)
+        with open(target, "rb") as output:
+            self.assertEqual(output.read(), b"oci archive")
+
+
+class RecordingRunner:
+    """Small subprocess.run double which preserves exact command invocations."""
+
+    def __init__(self, stdout="", stderr="", returncode=0, sequence=None):
+        self.calls = []
+        self.options = []
+        self._default = types.SimpleNamespace(
+            stdout=stdout, stderr=stderr, returncode=returncode
+        )
+        self._sequence = list(sequence or [])
+
+    def __call__(self, command, **kwargs):
+        self.calls.append(command)
+        self.options.append(kwargs)
+        result = self._sequence.pop(0) if self._sequence else self._default
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+
+def podman_ok(stdout="", stderr=""):
+    return types.SimpleNamespace(stdout=stdout, stderr=stderr, returncode=0)
+
+
+def podman_fail(stderr="failure"):
+    return types.SimpleNamespace(stdout="", stderr=stderr, returncode=1)
+
+
+def fake_oci_app(**overrides):
+    values = {
+        "app_id": "demo",
+        "image_ref": "localhost/demo:1.0.0",
+        "container_id": "container-id",
+        "container_port": 8080,
+        "max_memory_mb": 512,
+        "max_cpu": 1.0,
+    }
+    values.update(overrides)
+    return types.SimpleNamespace(**values)
+
+
+class TestPodmanRuntime(unittest.TestCase):
+    def _runtime(self, runner):
+        from app.services.container_runtime import PodmanRuntime
+        return PodmanRuntime(binary="/usr/bin/podman", runner=runner)
+
+    def _inspect(self, state=None, labels=None, port="5012", name="/mc-demo"):
+        state = state or {"Running": True}
+        payload = {
+            "Id": "container-id",
+            "Name": name,
+            "State": state,
+            "Config": {"Labels": labels or {
+                "io.microcapsule.managed": "true",
+                "io.microcapsule.app-id": "demo",
+            }},
+            "NetworkSettings": {"Ports": {"8080/tcp": [{
+                "HostIp": "127.0.0.1", "HostPort": port,
+            }]}},
+        }
+        return podman_ok(json.dumps([payload]))
+
+    def test_start_uses_safe_flags_and_loopback_port(self):
+        runner = RecordingRunner(stdout="container-id\n")
+        app = fake_oci_app()
+        self.assertFalse(hasattr(app, "read_only"))
+        cid = self._runtime(runner).start(app, 5012)
+        command = runner.calls[-1]
+        self.assertEqual(cid, "container-id")
+        self.assertIn("--cap-drop=all", command)
+        self.assertIn("--security-opt=no-new-privileges", command)
+        self.assertIn("127.0.0.1:5012:8080", command)
+        self.assertIn("io.microcapsule.managed=true", command)
+        self.assertIn("io.microcapsule.app-id=demo", command)
+        self.assertIn("mc-demo", command)
+        self.assertIn("--read-only", command)
+        self.assertIn("APP_HOST=0.0.0.0", command)
+        self.assertIn("APP_PORT=8080", command)
+        self.assertEqual(command[command.index("APP_HOST=0.0.0.0") - 1], "--env")
+        self.assertEqual(command[command.index("APP_PORT=8080") - 1], "--env")
+        self.assertNotIn("--privileged", command)
+        self.assertNotIn("--network=host", command)
+        self.assertNotIn("--volume", command)
+        self.assertNotIn("--mount", command)
+        self.assertEqual(runner.options[-1], {
+            "capture_output": True, "text": True, "timeout": 30,
+            "check": False, "shell": False,
+        })
+
+    def test_start_rejects_invalid_identity_and_ports(self):
+        from app.services.container_runtime import ContainerRuntimeError
+        runner = RecordingRunner(stdout="container-id\n")
+        runtime = self._runtime(runner)
+        with self.assertRaises(ContainerRuntimeError):
+            runtime.start(fake_oci_app(app_id="demo;bad"), 5012)
+        with self.assertRaises(ContainerRuntimeError):
+            runtime.start(fake_oci_app(image_ref="--privileged"), 5012)
+        with self.assertRaises(ContainerRuntimeError):
+            runtime.start(fake_oci_app(), 0)
+        self.assertEqual(runner.calls, [])
+
+    def test_import_loads_then_inspects_expected_reference(self):
+        runner = RecordingRunner(sequence=[
+            podman_ok("Loaded image"),
+            podman_ok(json.dumps({"RepoTags": ["localhost/demo:1.0.0"]})),
+        ])
+        self._runtime(runner).import_image("/tmp/image.tar", "localhost/demo:1.0.0")
+        self.assertEqual(runner.calls[0][1:3], ["load", "--input"])
+        self.assertEqual(runner.calls[1][1:3], ["image", "inspect"])
+
+    def test_import_never_pulls_missing_image(self):
+        from app.services.container_runtime import ContainerRuntimeError
+        runner = RecordingRunner(sequence=[podman_ok("Loaded image"), podman_fail("missing")])
+        with self.assertRaises(ContainerRuntimeError):
+            self._runtime(runner).import_image("/tmp/image.tar", "localhost/missing:1")
+        self.assertFalse(any("pull" in command for command in runner.calls))
+
+    def test_import_rejects_digest_or_reference_mismatch(self):
+        from app.services.container_runtime import ContainerRuntimeError
+        runner = RecordingRunner(sequence=[
+            podman_ok("Loaded image"),
+            podman_ok(json.dumps({"RepoDigests": ["localhost/demo@sha256:" + "a" * 64]})),
+        ])
+        with self.assertRaisesRegex(ContainerRuntimeError, "reference"):
+            self._runtime(runner).import_image(
+                "/tmp/image.tar", "localhost/demo@sha256:" + "b" * 64
+            )
+
+    def test_nonzero_stderr_is_truncated(self):
+        from app.services.container_runtime import ContainerRuntimeError
+        runner = RecordingRunner(
+            returncode=1,
+            stderr="discard-me-" * 120 + "keep-" * 220 + "final-detail",
+        )
+        with self.assertRaises(ContainerRuntimeError) as caught:
+            self._runtime(runner).logs(fake_oci_app(), 10)
+        message = str(caught.exception)
+        self.assertIn("final-detail", message)
+        self.assertNotIn("discard-me-", message)
+
+    def test_timeout_and_missing_binary_are_runtime_errors(self):
+        from app.services.container_runtime import ContainerRuntimeError
+        timeout_runner = RecordingRunner(sequence=[subprocess.TimeoutExpired("podman", 30)])
+        with self.assertRaises(ContainerRuntimeError):
+            self._runtime(timeout_runner).logs(fake_oci_app(), 10)
+        missing_runner = RecordingRunner(sequence=[FileNotFoundError()])
+        with self.assertRaises(ContainerRuntimeError):
+            self._runtime(missing_runner).logs(fake_oci_app(), 10)
+
+    def test_available_returns_false_when_binary_is_absent(self):
+        runtime = self._runtime(RecordingRunner(sequence=[FileNotFoundError()]))
+        self.assertFalse(runtime.available())
+
+    def test_stop_and_remove_require_management_labels(self):
+        from app.services.container_runtime import ContainerRuntimeError
+        runner = RecordingRunner(sequence=[self._inspect(labels={"unmanaged": "yes"})])
+        runtime = self._runtime(runner)
+        with self.assertRaises(ContainerRuntimeError):
+            runtime.stop(fake_oci_app())
+        self.assertFalse(any("stop" in command for command in runner.calls))
+
+        runner = RecordingRunner(sequence=[self._inspect(labels={
+            "io.microcapsule.managed": "true",
+            "io.microcapsule.app-id": "another-app",
+        })])
+        runtime = self._runtime(runner)
+        with self.assertRaises(ContainerRuntimeError):
+            runtime.remove(fake_oci_app())
+        self.assertFalse(any("rm" in command for command in runner.calls))
+
+    def test_stop_and_remove_require_expected_container_name(self):
+        from app.services.container_runtime import ContainerRuntimeError
+        for operation in ("stop", "remove"):
+            with self.subTest(operation=operation):
+                runner = RecordingRunner(sequence=[self._inspect(name="/mc-other")])
+                runtime = self._runtime(runner)
+                with self.assertRaisesRegex(ContainerRuntimeError, "container name"):
+                    getattr(runtime, operation)(fake_oci_app())
+                self.assertFalse(any(operation in command for command in runner.calls))
+
+    def test_stop_and_remove_verify_labels_before_execution(self):
+        runner = RecordingRunner(sequence=[self._inspect(), podman_ok(), self._inspect(), podman_ok()])
+        runtime = self._runtime(runner)
+        runtime.stop(fake_oci_app())
+        runtime.remove(fake_oci_app())
+        self.assertEqual(runner.calls[0][1:], ["container", "inspect", "mc-demo"])
+        self.assertEqual(runner.calls[1][1], "stop")
+        self.assertEqual(runner.calls[1][-1], "mc-demo")
+        self.assertEqual(runner.calls[2][1:], ["container", "inspect", "mc-demo"])
+        self.assertEqual(runner.calls[3][1], "rm")
+        self.assertEqual(runner.calls[3][-1], "mc-demo")
+
+    def test_status_parses_running_health_and_loopback_port(self):
+        for health, expected in ((None, None), ("healthy", True), ("unhealthy", False)):
+            with self.subTest(health=health):
+                state = {"Running": True}
+                if health is not None:
+                    state["Health"] = {"Status": health}
+                status = self._runtime(RecordingRunner(sequence=[self._inspect(state)])).status(
+                    fake_oci_app()
+                )
+                self.assertTrue(status.exists)
+                self.assertTrue(status.running)
+                self.assertEqual(status.healthy, expected)
+                self.assertEqual(status.container_id, "container-id")
+                self.assertEqual(status.host_port, 5012)
+
+    def test_status_reports_stopped_container(self):
+        status = self._runtime(RecordingRunner(sequence=[self._inspect({"Running": False})])).status(
+            fake_oci_app()
+        )
+        self.assertTrue(status.exists)
+        self.assertFalse(status.running)
+        self.assertIsNone(status.healthy)
+
+    def test_logs_clamps_tail_limit(self):
+        runner = RecordingRunner(stdout="recent logs")
+        result = self._runtime(runner).logs(fake_oci_app(), 999999)
+        self.assertEqual(result, "recent logs")
+        tail_index = runner.calls[-1].index("--tail")
+        self.assertEqual(runner.calls[-1][tail_index + 1], "1000")
+
+
+class LifecycleDB:
+    def refresh(self, app):
+        pass
+
+    def __init__(self):
+        self.commits = 0
+        self.rollbacks = 0
+
+    def commit(self):
+        self.commits += 1
+
+    def rollback(self):
+        self.rollbacks += 1
+
+
+class LifecyclePodman:
+    def __init__(
+        self, *, start_id="cid", status=None, start_error=None, remove_error=None
+    ):
+        self.start_id = start_id
+        self.current_status = status or types.SimpleNamespace(
+            exists=True,
+            running=True,
+            healthy=True,
+            container_id=start_id,
+            host_port=5012,
+        )
+        self.start_error = start_error
+        self.remove_error = remove_error
+        self.calls = []
+
+    def start(self, app, host_port):
+        self.calls.append(("start", host_port))
+        if self.start_error:
+            raise self.start_error
+        return self.start_id
+
+    def stop(self, app):
+        self.calls.append(("stop", app.container_id))
+
+    def remove(self, app):
+        self.calls.append(("remove", app.container_id))
+        if self.remove_error:
+            raise self.remove_error
+
+    def status(self, app):
+        self.calls.append(("status", app.container_id))
+        return self.current_status
+
+    def logs(self, app, limit, include_history=False):
+        self.calls.append(("logs", limit))
+        return "first line\nsecond line\n"
+
+
+def fake_lifecycle_app(runtime_type="python", **overrides):
+    values = {
+        "app_id": "demo",
+        "runtime_type": runtime_type,
+        "image_ref": "localhost/demo:1",
+        "container_id": "",
+        "container_port": 8080,
+        "max_memory_mb": 512,
+        "max_cpu": 1.0,
+        "status": "stopped",
+        "pid": -1,
+        "port": 0,
+        "updated_at": None,
+    }
+    values.update(overrides)
+    return types.SimpleNamespace(**values)
+
+
+class TestAppLifecycleDispatch(unittest.TestCase):
+    def test_python_start_uses_existing_sandbox(self):
+        app = fake_lifecycle_app("python", port=5007)
+        with mock.patch(
+            "app.services.app_lifecycle.run_app_in_sandbox", return_value=1234
+        ):
+            result = start_app_runtime(app, LifecycleDB())
+        self.assertEqual(result.runtime_id, "1234")
+        self.assertEqual(result.pid, 1234)
+        self.assertEqual(result.port, 5007)
+
+    def test_oci_start_allocates_port_and_persists_runtime_state(self):
+        app = fake_lifecycle_app("oci")
+        db = LifecycleDB()
+        runtime = LifecyclePodman()
+        with mock.patch(
+            "app.services.app_lifecycle.allocate_port", return_value=5012
+        ):
+            result = start_app_runtime(app, db, runtime=runtime)
+        self.assertEqual(result.runtime_id, "cid")
+        self.assertEqual(result.pid, -1)
+        self.assertEqual(result.port, 5012)
+        self.assertEqual(app.container_id, "cid")
+        self.assertEqual(app.status, "running")
+        self.assertEqual(runtime.calls[0], ("start", 5012))
+        self.assertGreaterEqual(db.commits, 1)
+
+    def test_unknown_runtime_is_rejected(self):
+        db = LifecycleDB()
+        with self.assertRaisesRegex(SandboxError, "runtime"):
+            start_app_runtime(fake_lifecycle_app("invalid"), db)
+        self.assertEqual(db.commits, 0)
+
+    def test_oci_start_failure_marks_error_and_releases_port(self):
+        from app.services.container_runtime import ContainerRuntimeError
+
+        app = fake_lifecycle_app("oci")
+        db = LifecycleDB()
+        runtime = LifecyclePodman(start_error=ContainerRuntimeError("boom"))
+        with mock.patch(
+            "app.services.app_lifecycle.allocate_port", return_value=5012
+        ):
+            with self.assertRaisesRegex(SandboxError, "boom"):
+                start_app_runtime(app, db, runtime=runtime)
+        self.assertEqual(app.status, "error")
+        self.assertEqual(app.pid, -1)
+        self.assertEqual(app.port, 0)
+        self.assertEqual(app.container_id, "")
+        self.assertGreaterEqual(db.commits, 1)
+
+    def test_oci_stop_remove_status_and_logs_dispatch(self):
+        app = fake_lifecycle_app(
+            "oci", container_id="cid", status="running", pid=-1, port=5012
+        )
+        db = LifecycleDB()
+        runtime = LifecyclePodman()
+
+        status_result = get_app_runtime_status(app, runtime=runtime)
+        log_result = get_app_runtime_logs(app, 20, runtime=runtime)
+        stop_app_runtime(app, db, runtime=runtime)
+
+        self.assertEqual(status_result["status"], "running")
+        self.assertEqual(status_result["container_id"], "cid")
+        self.assertEqual(status_result["pid"], -1)
+        self.assertEqual([item["message"] for item in log_result], [
+            "first line", "second line",
+        ])
+        self.assertEqual(app.status, "stopped")
+        self.assertEqual(app.port, 0)
+        self.assertEqual(app.container_id, "cid")
+
+        remove_app_runtime(app, db, runtime=runtime)
+        self.assertEqual(app.container_id, "")
+        self.assertIn(("remove", "cid"), runtime.calls)
+
+    def test_oci_restart_removes_old_container_before_new_start(self):
+        app = fake_lifecycle_app(
+            "oci", container_id="old-cid", status="running", port=5011
+        )
+        db = LifecycleDB()
+        runtime = LifecyclePodman(start_id="new-cid")
+        with mock.patch(
+            "app.services.app_lifecycle.allocate_port", return_value=5012
+        ):
+            result = restart_app_runtime(app, db, runtime=runtime)
+        operations = [call[0] for call in runtime.calls]
+        self.assertLess(operations.index("stop"), operations.index("remove"))
+        self.assertLess(operations.index("remove"), operations.index("start"))
+        self.assertEqual(result.runtime_id, "new-cid")
+
+    def test_python_non_start_operations_use_existing_sandbox(self):
+        app = fake_lifecycle_app("python", status="running", pid=1234, port=5007)
+        db = LifecycleDB()
+        sandbox = mock.Mock()
+        sandbox.get_status.return_value = {
+            "app_id": "demo", "status": "running", "pid": 1234,
+        }
+        sandbox.get_logs.return_value = [{"message": "python log"}]
+        with mock.patch(
+            "app.services.app_lifecycle.MicroAppSandbox", return_value=sandbox
+        ):
+            self.assertEqual(get_app_runtime_status(app, db=db)["pid"], 1234)
+            self.assertEqual(get_app_runtime_logs(app, 5, db=db)[0]["message"], "python log")
+            stop_app_runtime(app, db)
+            remove_app_runtime(app, db)
+        sandbox.stop.assert_called_once_with()
+        sandbox.cleanup.assert_called_once_with()
+
+    def test_recovery_retains_healthy_running_oci_container(self):
+        app = fake_lifecycle_app(
+            "oci", container_id="old-cid", status="running", port=5011
+        )
+        db = LifecycleDB()
+        runtime = LifecyclePodman(status=types.SimpleNamespace(
+            exists=True,
+            running=True,
+            healthy=True,
+            container_id="actual-cid",
+            host_port=5012,
+        ))
+        result = recover_app_runtime(app, db, runtime=runtime)
+        self.assertEqual(result.runtime_id, "actual-cid")
+        self.assertEqual(result.port, 5012)
+        self.assertEqual(app.container_id, "actual-cid")
+        self.assertEqual(app.status, "running")
+        self.assertNotIn("start", [call[0] for call in runtime.calls])
+
+    def test_status_marks_unhealthy_oci_error_without_releasing_bound_port(self):
+        app = fake_lifecycle_app(
+            "oci", container_id="cid", status="running", port=5012
+        )
+        db = LifecycleDB()
+        runtime = LifecyclePodman(status=types.SimpleNamespace(
+            exists=True,
+            running=True,
+            healthy=False,
+            container_id="cid",
+            host_port=5012,
+        ))
+        result = get_app_runtime_status(app, runtime=runtime, db=db)
+        self.assertEqual(result["status"], "error")
+        self.assertEqual(result["port"], 5012)
+        self.assertEqual(app.status, "error")
+        self.assertEqual(app.port, 5012)
+
+    def test_readiness_cleanup_failure_retains_container_identity_and_port(self):
+        from app.services.container_runtime import ContainerRuntimeError
+
+        app = fake_lifecycle_app("oci")
+        db = LifecycleDB()
+        runtime = LifecyclePodman(
+            status=types.SimpleNamespace(
+                exists=True,
+                running=True,
+                healthy=False,
+                container_id="cid",
+                host_port=5012,
+            ),
+            remove_error=ContainerRuntimeError("cleanup failed"),
+        )
+        with mock.patch(
+            "app.services.app_lifecycle.allocate_port", return_value=5012
+        ):
+            with self.assertRaisesRegex(SandboxError, "unhealthy"):
+                start_app_runtime(app, db, runtime=runtime)
+        self.assertEqual(app.status, "error")
+        self.assertEqual(app.container_id, "cid")
+        self.assertEqual(app.port, 5012)
+
+
+class TestAppLifecycleRoutes(unittest.TestCase):
+    def test_oci_start_preserves_envelope_without_raw_container_identity(self):
+        from app.api import apps as apps_api
+        from app.services.app_lifecycle import RuntimeStartResult
+
+        app = fake_lifecycle_app("oci")
+        user = types.SimpleNamespace(role="admin", id=1)
+        db = LifecycleDB()
+        def started(row, session):
+            row.status = "running"
+            row.port = 5012
+            row.container_id = "abcdef0123456789" * 4
+            return RuntimeStartResult(row.container_id, -1, 5012)
+        with mock.patch.object(apps_api, "_get_app_or_404", return_value=app), mock.patch.object(
+            apps_api, "start_app_runtime", side_effect=started,
+        ):
+            result = apps_api.start_app("demo", db=db, user=user)
+        self.assertEqual(result, {
+            "message": "应用已启动",
+            "app_id": "demo",
+            "pid": -1,
+            "port": 5012,
+            "status": "running",
+            "availability": "available",
+            "runtime_backend": "podman",
+            "runtime_id_summary": "abcdef012345",
+            "container_health": "unknown",
+        })
+        self.assertNotIn("container_id", result)
+
+    def test_oci_scan_is_rejected_before_source_directory_access(self):
+        from app.api import apps as apps_api
+
+        app = fake_lifecycle_app("oci")
+        user = types.SimpleNamespace(role="admin", id=1)
+        with mock.patch.object(apps_api, "_get_app_or_404", return_value=app):
+            with self.assertRaises(HTTPException) as caught:
+                apps_api.scan_app_code("demo", db=LifecycleDB(), user=user)
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertIn("OCI", str(caught.exception.detail))
+
+
 class TestSandboxHardening(unittest.TestCase):
     def test_seccomp_filter_structure(self):
         prog = build_seccomp_filter(set(SECCOMP_BLOCKED_X86_64))
@@ -517,10 +1290,10 @@ class TestSandboxHardening(unittest.TestCase):
             300,
         )
         self.assertEqual(cmd[0], "/usr/bin/bwrap")
-        self.assertIn("--unshare-all", cmd)
+        self.assertIn("--unshare-user", cmd)
         self.assertIn("--share-net", cmd)
         self.assertIn("--die-with-parent", cmd)
-        self.assertIn("--rlimit=cpu=300:300", cmd)
+        self.assertFalse(any(arg.startswith("--rlimit") for arg in cmd))
         # 平台根目录被 tmpfs 覆盖、仅本应用目录被绑定暴露
         self.assertIn("--tmpfs", cmd)
         self.assertIn("/opt/microcapsule/apps/a", cmd)

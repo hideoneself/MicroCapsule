@@ -6,7 +6,7 @@
 import datetime
 import json
 
-from sqlalchemy import String, Integer, DateTime, Text, Enum as SAEnum
+from sqlalchemy import ForeignKey, String, Integer, Float, DateTime, Text, Boolean, Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base, utcnow, to_cst
@@ -29,18 +29,52 @@ class MicroApp(Base):
 
     # 应用状态
     status: Mapped[str] = mapped_column(
-        SAEnum("stopped", "running", "error", name="app_status"),
+        SAEnum("stopped", "running", "stopping", "error", name="app_status"),
         nullable=False,
         default="stopped",
     )
 
     # 存储路径（相对 apps_dir）
+    # 平台正常停机前保存恢复意图，不将手动停止或已完成的任务自动重启。
+    resume_on_start: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+
     storage_path: Mapped[str] = mapped_column(String(256), nullable=False)
 
     # 资源限制（来自 config.json）
-    max_memory_mb: Mapped[int] = mapped_column(Integer, default=2048)
+    max_memory_mb: Mapped[int] = mapped_column(Integer, default=256)
     # CPU 时间预算（秒，超出后由内核/平台终止）
     max_cpu_time_s: Mapped[int] = mapped_column(Integer, default=300)
+
+    execution_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="service", server_default="service")
+    health_path: Mapped[str] = mapped_column(String(256), nullable=False, default="", server_default="")
+    restart_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    restart_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    last_error: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    network_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="shared", server_default="shared")
+    max_disk_mb: Mapped[int] = mapped_column(Integer, nullable=False, default=1024, server_default="1024")
+
+    # 运行时与 OCI 容器元数据（默认值保持既有 Python 微应用兼容）
+    runtime_type: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="python"
+    )
+    image_ref: Mapped[str] = mapped_column(
+        String(512), nullable=False, default=""
+    )
+    image_digest: Mapped[str] = mapped_column(
+        String(71), nullable=False, default="", server_default=""
+    )
+    container_id: Mapped[str] = mapped_column(
+        String(128), nullable=False, default=""
+    )
+    runtime_host: Mapped[str] = mapped_column(
+        String(253), nullable=False, default="", server_default=""
+    )
+    container_port: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0
+    )
+    max_cpu: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
 
     # 当前进程 PID（-1 表示未运行）
     # 应用访问端口（由平台分配）
@@ -73,6 +107,19 @@ class MicroApp(Base):
             "status": self.status,
             "max_memory_mb": self.max_memory_mb,
             "max_cpu_time_s": self.max_cpu_time_s,
+            "execution_mode": self.execution_mode,
+            "health_path": self.health_path,
+            "restart_limit": self.restart_limit,
+            "restart_count": self.restart_count,
+            "last_error": self.last_error,
+            "network_mode": self.network_mode,
+            "max_disk_mb": self.max_disk_mb,
+            "runtime_type": self.runtime_type,
+            "image_ref": self.image_ref,
+            "container_id": self.container_id,
+            "runtime_host": self.runtime_host,
+            "container_port": self.container_port,
+            "max_cpu": self.max_cpu,
             "pid": self.pid,
             "port": self.port,
             "runtime_config": self.runtime_config or "{}",
@@ -142,3 +189,21 @@ class AppUploadRecord(Base):
             "status": self.status,
             "created_at": to_cst(self.created_at).isoformat() if self.created_at else None,
         }
+
+
+class AppAccessGrant(Base):
+    """Explicit access; no grants means admin/developer-owner only."""
+    __tablename__ = 'app_access_grants'
+    app_id: Mapped[str] = mapped_column(ForeignKey('micro_apps.app_id', ondelete='CASCADE'), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), primary_key=True)
+    can_manage: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class AppLaunchTicket(Base):
+    """Only a digest is persisted; a launch ticket is consumed once."""
+    __tablename__ = 'app_launch_tickets'
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    app_id: Mapped[str] = mapped_column(ForeignKey('micro_apps.app_id', ondelete='CASCADE'), nullable=False)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    password_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    expires_at: Mapped[int] = mapped_column(Integer, nullable=False, index=True)

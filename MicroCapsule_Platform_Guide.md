@@ -1,5 +1,9 @@
 # 微舱（MicroCapsule）平台二次开发与部署指南
 
+> **Docker 部署说明**：Ubuntu 24.04 amd64 的 Docker 安装、断网镜像交付、systemd 迁移、端口、备份/恢复、升级和代理安全边界，以 [Docker 部署与运维](docs/docker-deployment.md) 为准。本指南中的原 systemd 安装命令不适用于 Docker 平台。
+>
+> 上传页支持 Python / OCI 选择；Python 为默认格式，OCI ZIP 仅含根目录 `config.json` 和 `image.tar`，上限 100 MiB。所有者和管理者可见规范化运行后端、容器健康及 12 位身份摘要；访问账号只见应用可用性。OCI 不经过 Python AST 扫描，升级前请备份应用数据。当前 Docker 内部网络不支持外部数据库访问。
+
 > 版本：1.1.0 | 目标读者：平台开发者、系统管理员、运维人员
 
 ---
@@ -342,21 +346,21 @@ curl -X POST http://localhost:8080/api/auth/login \
 
 | 方法 | 路径 | 说明 | 权限 |
 |------|------|------|------|
-| GET | `/api/apps` | 应用列表 | 登录 |
-| GET | `/api/apps/{app_id}` | 应用详情 | 登录 |
-| POST | `/api/apps/upload` | 上传 ZIP 包 | developer+ |
-| POST | `/api/apps/{app_id}/start` | 启动 | developer+ |
-| POST | `/api/apps/{app_id}/stop` | 停止 | developer+ |
-| POST | `/api/apps/{app_id}/restart` | 重启 | developer+ |
-| DELETE | `/api/apps/{app_id}` | 删除 | developer+ |
-| GET | `/api/apps/{app_id}/logs` | 运行日志 | developer+ |
-| GET | `/api/apps/{app_id}/status` | 状态查询 | developer+ |
-| GET | `/api/apps/{app_id}/env` | 获取环境变量 | developer+ |
-| PUT | `/api/apps/{app_id}/env` | 更新环境变量 | developer+ |
-| GET | `/api/apps/{app_id}/config` | 获取运行时配置 | developer+ |
-| PUT | `/api/apps/{app_id}/config` | 更新运行时配置 | developer+ |
-| POST | `/api/apps/{app_id}/scan` | 静态代码扫描 | developer+ |
-| GET | `/api/apps/upload/history` | 上传记录 | developer+ |
+| GET | `/api/apps` | 当前用户可见应用列表 | 登录且已改密，按应用授权过滤 |
+| GET | `/api/apps/resources` | 即时 CPU/RSS | 同上，仅可见应用 |
+| GET | `/api/apps/{app_id}/detail` | 应用详情 | 应用管理权限 |
+| POST | `/api/apps/{app_id}/launch` | 一次性访问凭据 | 应用访问权限且正在运行 |
+| POST | `/api/apps/upload` | 上传 ZIP 包 | developer/admin；替换须所有者或 admin |
+| POST | `/api/apps/{app_id}/start` | 启动 | 应用管理权限 |
+| POST | `/api/apps/{app_id}/stop` | 停止 | 应用管理权限 |
+| POST | `/api/apps/{app_id}/restart` | 重启 | 应用管理权限 |
+| DELETE | `/api/apps/{app_id}` | 删除 | 开发者所有者或 admin |
+| GET | `/api/apps/{app_id}/logs` | 运行日志 | 应用管理权限 |
+| GET | `/api/apps/{app_id}/status` | 公开可用性/管理者运行详情 | 应用访问权限 |
+| GET/PUT | `/api/apps/{app_id}/env` | 读取/更新环境变量 | 应用管理权限 |
+| GET/PUT | `/api/apps/{app_id}/config` | 读取/更新运行配置 | 应用管理权限 |
+| POST | `/api/apps/{app_id}/scan` | Python 静态代码扫描 | 应用管理权限 |
+| GET | `/api/apps/upload/history` | 上传记录 | 登录；非 admin 仅自己的记录 |
 
 ### 5.3 系统管理 API（admin 专属）
 
@@ -365,6 +369,7 @@ curl -X POST http://localhost:8080/api/auth/login \
 | GET | `/api/admin/users` | 用户列表 |
 | POST | `/api/admin/users` | 创建用户 |
 | GET | `/api/admin/users/{user_id}` | 用户详情 |
+| GET/PUT | `/api/admin/users/{user_id}/app-permissions` | 查看/批量更新用户应用授权 |
 | PUT | `/api/admin/users/{user_id}` | 修改用户 |
 | DELETE | `/api/admin/users/{user_id}` | 删除用户 |
 | POST | `/api/admin/users/{user_id}/reset-password` | 重置密码 |
@@ -409,17 +414,43 @@ curl -X POST http://localhost:8080/api/auth/login \
      → 路由处理器
 ```
 
+### 应用级授权与即时资源（当前行为）
+
+生产部署采用 systemd + 代码部署；Docker 部署保留但未启用。本节的应用级授权约束与下方角色矩阵共同生效：可进入市场不代表可查看所有应用。自注册普通用户默认无授权，只看到空市场；已有显式授权保持不变。
+
+管理员在「用户管理 → 应用权限」集中维护 `none / access / manage`。对应接口为 `GET/PUT /api/admin/users/{user_id}/app-permissions`，更新体例如：
+
+```json
+{"revision":"<GET 响应中的 64 位十六进制 revision>","permissions":[{"app_id":"demo","permission":"access"}]}
+```
+
+编辑器只提交已改动的应用。服务端在事务内校验目录版本，并在版本冲突时返回 409。编辑器会重新加载，由管理员核对后再次保存。每批最多 256 项，请求体上限为 64 KiB。无效目标、重复 ID 或锁定的固有权限会使整批失败。管理员和开发者所有者的固有管理权限不可在此降级。每次成功写入都会作废目标用户与应用尚未兑换的访问凭据。旧的应用授权写入接口也只允许平台管理员，所有者与委派管理账号不能转授权限。
+
+| 有效应用权限 | 市场、可用性、资源、访问凭据 | 详情、日志、配置、启停/重启 | 上传/替换、删除 | 授权写入 |
+| --- | --- | --- | --- | --- |
+| none | 不可见/拒绝 | 拒绝 | 拒绝 | 拒绝 |
+| access | 允许 | 拒绝 | 拒绝 | 拒绝 |
+| manage（显式授权） | 允许 | 允许 | 拒绝 | 拒绝 |
+| 开发者所有者 | 允许 | 允许 | 允许 | 拒绝 |
+| admin | 全部允许 | 允许 | 允许 | 允许 |
+
+市场卡片按权限显示访问或管理操作。access 响应不包含 PID、端口、运行后端、容器身份、故障详情、宿主路径或原始异常。管理员授权目录只投影应用标识、名称、所有者及权限，不返回运行配置。
+
+`GET /api/apps/resources` 先按当前用户权限过滤数据库应用，再采样，响应为 `{"items":{"demo":{"state":"running","cpu_percent":null,"memory_mb":12.5,"sampled_at":"UTC 时间"}}}`。仪表盘约每 5 秒轮询，退出账号或离开仪表盘停止；一次只保留一个资源请求。代码部署的 Linux 采样验证 cgroup 归属及进程身份后聚合受管进程树；CPU 是相邻有效样本的差分，按宿主 CPU 总容量归一化，首样本显示 `CPU —`。RSS 求和可能重复计算共享页，不等同于 cgroup 总内存。
+
+`stopped` 显示「未运行」。运行中无法可靠采样时返回 `unavailable`，与内存值无效时一样显示「获取失败」。Docker/OCI 资源目前不可用，Docker stats 需要后续受签名保护的 runtime-agent 实现，本次跳过；停止态仍可返回 `stopped`。采样不保存长期历史。macOS 的模拟 proc 测试不能代替 Linux 受管进程树实机验收。
+
 ### 6.2 RBAC 权限矩阵
 
-权限定义在 `app/services/auth.py` 的 `PERMISSIONS` 字典中：
+角色入口定义在 `app/services/auth.py`，应用级检查在 `app/services/app_access.py`；操作还必须满足对应应用的授权：
 
 | 权限 | user | developer | admin |
 |------|------|-----------|-------|
-| 浏览应用市场 | ✓ | ✓ | ✓ |
-| 查看日志 | ✓ | 仅自有 | ✓ |
+| 浏览应用市场 | 仅显式授权应用 | 自有及显式授权应用 | 全部应用 |
+| 查看日志 | 需显式 manage | 自有或显式 manage | ✓ |
 | 上传应用 | ✗ | ✓ | ✓ |
-| 启动/停止 | ✗ | 仅自有 | ✓ |
-| 更新/删除 | ✗ | 仅自有 | ✓ |
+| 启动/停止 | 需显式 manage | 自有或显式 manage | ✓ |
+| 上传替换/删除 | ✗ | 仅自有 | ✓ |
 | 系统管理 | ✗ | ✗ | ✓ |
 
 ### 6.3 密码安全
@@ -476,7 +507,7 @@ curl -X POST http://localhost:8080/api/auth/login \
 ### 8.2 日志轮转
 
 - 按天分文件：`{name}.YYYY-MM-DD.log`
-- 保留期限：30 天
+- 保留期限：15 天
 - 跨天自动切换：`DailyRotatingFileHandler` 每次 emit 时检测日期
 
 ### 8.3 审计日志
@@ -686,3 +717,11 @@ async def proxy_micro_app(app_id: str, path: str, request: Request):
 
 *文档生成日期：2026-07-29*
 *微舱（MicroCapsule）— 面向企业内网隔离环境的微应用自动化托管与调度平台*
+
+## 十四、登录会话安全与恢复
+
+平台采用数据库持久化的独立设备会话。用户可以查看当前设备、退出其他设备或撤销单个非当前会话；管理员可以在用户管理页查看并强制退出指定用户的会话。用户修改密码时，平台在同一事务中撤销全部旧会话并创建唯一的新当前会话；管理员重置或修改他人密码时撤销该用户全部会话，不自动创建替代会话。
+
+默认安全值如下：账号失败 5 次锁定 15 分钟；同一 IP 每 60 秒最多 10 次登录；会话绝对期限 12 小时；空闲期限 30 分钟；活动写入间隔 60 秒。管理页的“登录与会话安全”控制台通过 `GET/PUT /api/admin/security-policy` 管理账号、IP、会话和记录保留共九项策略。服务端拒绝未知字段、越界值及不满足“活动间隔 < 空闲期限 < 绝对期限”的组合。
+
+策略持久化到 `config.ini` 的 `[security]`。写入采用同目录临时文件和原子替换；失败时磁盘与运行时设置都回滚。配置损坏或越界会拒绝启动，这是安全失败关闭行为。运维恢复时应先备份配置，修正数值和文件权限，再重启 `microcapsule.service`，登录管理页核对策略。账号误锁可等待锁定期结束；紧急处置应由管理员强制退出相关会话，必要时重置密码，并检查不包含密码或令牌的审计日志。维护线程按保留期和批次删除历史会话及限流记录，不删除仍有效会话。

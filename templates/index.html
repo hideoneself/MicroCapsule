@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>微舱 MicroCapsule - 离线微应用托管平台</title>
-    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="/static/css/style.css?v=__ASSET_VERSION__">
 </head>
 <body>
     <div id="app">
@@ -15,7 +15,7 @@
                     <span class="logo-icon">◈</span>
                     <span class="logo-text">微舱</span>
                 </div>
-                <div class="logo-subtitle">MicroCapsule</div>
+                <div class="logo-subtitle">MicroCapsule <span class="platform-version">__PLATFORM_VERSION__</span></div>
             </div>
             <nav class="sidebar-nav" id="sidebar-nav">
                 <a class="nav-item active" data-page="dashboard" href="#">
@@ -41,6 +41,9 @@
                         <a class="nav-item nav-child" data-page="admin-users" href="#">
                             <span class="nav-icon">👤</span> <span>用户管理</span>
                         </a>
+                        <a class="nav-item nav-child" data-page="admin-security" href="#">
+                            <span class="nav-icon" aria-hidden="true">🔒</span> <span>登录与会话安全</span>
+                        </a>
                         <a class="nav-item nav-child" data-page="admin-logs" href="#" id="nav-admin-logs">
                             <span class="nav-icon">📋</span> <span>平台日志</span>
                         </a>
@@ -48,7 +51,7 @@
                             <span class="nav-icon">⬆</span> <span>平台升级</span>
                         </a>
                         <a class="nav-item nav-child" data-page="admin-memory" href="#">
-                            <span class="nav-icon">🧮</span> <span>内存统计</span>
+                            <span class="nav-icon">🧮</span> <span>系统性能统计</span>
                         </a>
                     </div>
                 </div>
@@ -69,13 +72,16 @@
                 <div class="user-menu-container" id="user-menu-container">
                     <button class="btn btn-sm" id="btn-user-settings" title="用户设置" style="padding:4px 7px;font-size:15px;background:none;border:1px solid var(--border-color);border-radius:6px;color:var(--text-muted);cursor:pointer;line-height:1;">⚙</button>
                     <div class="user-dropdown hidden" id="user-dropdown">
-                        <div class="dropdown-item" id="dropdown-change-pwd">
+                        <button type="button" class="dropdown-item" id="dropdown-change-pwd">
                             <span class="dropdown-icon">🔑</span> 修改密码
-                        </div>
+                        </button>
+                        <button type="button" class="dropdown-item" id="dropdown-sessions">
+                            <span class="dropdown-icon">◉</span> 登录设备
+                        </button>
                         <div class="dropdown-divider"></div>
-                        <div class="dropdown-item" id="dropdown-logout">
+                        <button type="button" class="dropdown-item" id="dropdown-logout">
                             <span class="dropdown-icon">🚪</span> 退出登录
-                        </div>
+                        </button>
                     </div>
                 </div>
                 <button class="btn-logout" id="btn-logout" title="退出登录">→</button>
@@ -103,7 +109,7 @@
                     <button class="btn btn-outline" onclick="refreshCurrentPage()">↻ 刷新数据</button>
                 </div>
                 <div class="section-header"><h2>最近更新</h2></div>
-                <div class="table-container"><table class="data-table" id="recent-apps"><thead><tr><th>应用ID</th><th>名称</th><th>版本</th><th>状态</th><th class="col-actions">操作</th></tr></thead><tbody></tbody></table></div>
+                <div class="table-container"><table class="data-table" id="recent-apps"><thead><tr><th>应用ID</th><th>名称</th><th>版本</th><th>状态</th><th class="col-resources">占用资源</th></tr></thead><tbody></tbody></table></div>
             </section>
 
             <!-- ===================== 应用市场 ===================== -->
@@ -115,11 +121,17 @@
                         <input type="text" id="market-search" placeholder="搜索应用名称或ID..." />
                         <button id="btn-search" class="btn btn-primary">搜索</button>
                     </div>
-                    <div class="filter-tabs" id="filter-tabs">
-                        <button class="filter-tab active" data-filter="all">全部</button>
-                        <button class="filter-tab" data-filter="running">运行中</button>
-                        <button class="filter-tab" data-filter="stopped">已停止</button>
-                        <button class="filter-tab" data-filter="error">异常</button>
+                    <div class="market-toolbar">
+                        <div class="filter-tabs" id="filter-tabs">
+                            <button class="filter-tab active" data-filter="all">全部</button>
+                            <button class="filter-tab" data-filter="running">运行中</button>
+                            <button class="filter-tab" data-filter="stopped">已停止</button>
+                            <button class="filter-tab" data-filter="error">异常</button>
+                        </div>
+                        <div class="market-view-toggle" role="group" aria-label="应用展示方式">
+                            <button type="button" class="market-view-btn active" data-view="card" aria-pressed="true" title="卡片模式">▦ <span>卡片</span></button>
+                            <button type="button" class="market-view-btn" data-view="list" aria-pressed="false" title="列表模式">☷ <span>列表</span></button>
+                        </div>
                     </div>
                 </div>
                 <div class="app-grid" id="app-grid"></div>
@@ -133,6 +145,7 @@
                     <h1 id="detail-name">应用详情</h1>
                     <p class="page-desc" id="detail-desc"></p>
                 </div>
+                <div id="detail-runtime" class="runtime-rail hidden" role="group" aria-label="运行环境"></div>
                 <div class="detail-grid">
                     <div class="detail-card info-card">
                         <h3>基本信息</h3>
@@ -142,7 +155,7 @@
                         <h3>生命周期管理</h3>
                         <div class="action-group" id="detail-actions"></div>
                     </div>
-                    <div class="detail-card" style="grid-column:1/-1;">
+                    <div class="detail-card" id="app-env-panel" style="grid-column:1/-1;">
                         <h3>ENV 环境变量</h3>
                         <div class="log-toolbar">
                             <button class="btn btn-sm" id="btn-load-env">加载</button>
@@ -153,10 +166,10 @@
                             placeholder="API_KEY=your_key_here&#10;DB_HOST=192.168.1.100&#10;DB_PORT=1521&#10;LOG_LEVEL=DEBUG"></textarea>
                         <p id="env-status" style="margin-top:6px;font-size:12px;color:var(--text-muted);"></p>
                     </div>
-                    <div class="detail-card" style="grid-column:1/-1;">
+                    <div class="detail-card" id="app-config-panel" style="grid-column:1/-1;">
                         <h3>JSON 运行时配置</h3>
                         <div class="log-toolbar">
-                            <button class="btn btn-sm" id="btn-load-config">加载</button>
+                            <button class="btn btn-sm" id="btn-load-config">加载文件</button>
                             <button class="btn btn-sm btn-primary" id="btn-save-config">保存</button>
                         </div>
                         <textarea id="app-runtime-config"
@@ -164,9 +177,10 @@
                             placeholder="{&quot;api&quot;: {&quot;base_url&quot;: &quot;&quot;}}"></textarea>
                         <p id="config-status" style="margin-top:6px;font-size:12px;color:var(--text-muted);"></p>
                     </div>
-                    <div class="detail-card logs-card">
-                        <h3>应用程序运行日志</h3>
+                    <div class="detail-card logs-card" id="app-logs-panel">
+                        <h3>应用程序运行日志（默认当天，按服务器日期）</h3>
                         <div class="log-toolbar">
+                            <label><input type="checkbox" id="app-log-history"> 包含历史日志</label>
                             <button class="btn btn-sm" id="btn-refresh-logs">↻ 刷新</button>
                             <button class="btn btn-sm" id="btn-clear-logs">✕ 清除</button>
                         </div>
@@ -174,7 +188,7 @@
                             <pre id="log-output"><code>暂无日志</code></pre>
                         </div>
                     </div>
-                    <div class="detail-card scan-card">
+                    <div class="detail-card scan-card" id="app-scan-panel">
                         <h3>安全扫描</h3>
                         <button class="btn btn-sm" id="btn-scan">🔍 执行扫描</button>
                         <div id="scan-results" style="margin-top:10px;"></div>
@@ -189,6 +203,12 @@
                     <p class="page-desc">上传符合规范的 ZIP 压缩包</p>
                 </div>
                 <div class="upload-card">
+                    <fieldset id="upload-runtime-choice" class="upload-runtime-choice" aria-describedby="upload-runtime-help">
+                        <legend>应用类型</legend>
+                        <label><input type="radio" name="upload-runtime" value="python" id="upload-runtime-python" checked> Python 应用</label>
+                        <label><input type="radio" name="upload-runtime" value="oci" id="upload-runtime-oci"> OCI 离线镜像</label>
+                        <p id="upload-runtime-help">先选择类型，再上传 ZIP。相同应用 ID 会替换已安装版本；请先备份应用数据。</p>
+                    </fieldset>
                     <div class="upload-zone" id="upload-zone">
                         <div class="upload-icon-wrap"><span class="upload-icon">📦</span></div>
                         <p>拖拽 ZIP 文件到此处，或点击选择</p>
@@ -200,17 +220,23 @@
                         <div class="upload-filename" id="upload-filename"></div>
                         <div class="upload-progress"><div class="progress-bar" id="upload-progress-bar"></div></div>
                         <div class="upload-percent" id="upload-percent">0%</div>
-                        <div class="upload-status-msg" id="upload-status"></div>
+                        <div class="upload-status-msg" id="upload-status" role="status" aria-live="polite"></div>
                         <button class="upload-cancel-btn hidden" id="upload-cancel-btn">✕ 取消上传</button>
                     </div>
-                    <div class="upload-requirements">
-                        <h4>ZIP 包规范要求</h4>
+                    <div class="upload-requirements" id="upload-python-requirements">
+                        <h4>Python ZIP 包规范</h4>
                         <ul>
                             <li><code>main.py</code> — 主入口文件，必须包含 <code>run()</code> 函数</li>
                             <li><code>config.json</code> — 应用元数据与资源配额配置</li>
                             <li><code>requirements.txt</code> —（可选）第三方依赖声明</li>
                             <li><code>packages/*.whl</code> —（可选）离线 Wheel 依赖包</li>
                         </ul>
+                    </div>
+                    <div class="upload-requirements hidden" id="upload-oci-requirements">
+                        <h4>OCI ZIP 包规范</h4>
+                        <p>仅含根目录的 <code>config.json</code> 和 <code>image.tar</code>；需启用 Docker 部署。</p>
+                        <p>配置须声明 <code>runtime: oci</code>、包内镜像引用、内部服务端口、内存与 CPU 配额及 <code>read_only: true</code>。不接受镜像地址或文件路径输入。</p>
+                        <p>镜像会在本地导入并核对不可变摘要；OCI 内容不经过 Python 代码扫描，请使用可信来源的离线镜像包。</p>
                     </div>
                     <div class="upload-history" id="upload-history">
                         <h4>上传记录</h4>
@@ -250,7 +276,52 @@
                                 <tbody></tbody>
                             </table>
                         </div>
+                        <nav class="pagination" aria-label="用户列表分页">
+                            <button type="button" id="admin-users-prev" disabled>上一页</button>
+                            <span id="admin-users-page" aria-live="polite"></span>
+                            <button type="button" id="admin-users-next" disabled>下一页</button>
+                        </nav>
                     </div>
+            </section>
+
+            <section class="page" id="page-admin-security">
+                <div class="page-header">
+                    <h1>登录与会话安全</h1>
+                </div>
+                <section class="security-policy-card" aria-labelledby="security-policy-title">
+                    <div class="security-policy-heading">
+                        <h2 id="security-policy-title">安全策略</h2>
+                        <button type="button" class="btn btn-sm" id="btn-security-policy-reload">重新加载</button>
+                    </div>
+                    <form id="security-policy-form" class="security-policy-grid" novalidate>
+                        <label>账号失败次数<input name="account_failure_limit" type="number" min="3" max="20" required></label>
+                        <label>账号锁定（分钟）<input name="account_lock_seconds" data-multiplier="60" type="number" min="1" max="1440" required></label>
+                        <label>IP 尝试次数<input name="ip_attempt_limit" type="number" min="3" max="100" required></label>
+                        <label>IP 窗口（秒）<input name="ip_window_seconds" type="number" min="10" max="3600" required></label>
+                        <label>会话期限（小时）<input name="session_lifetime_seconds" data-multiplier="3600" type="number" min="1" max="168" required></label>
+                        <label>空闲期限（分钟）<input name="session_idle_seconds" data-multiplier="60" type="number" min="5" max="1440" required></label>
+                        <label>活动写入（秒）<input name="session_touch_seconds" type="number" min="10" max="3600" required></label>
+                        <label>记录保留（小时）<input name="retention_seconds" data-multiplier="3600" type="number" min="1" max="8760" required></label>
+                        <label>清理批次<input name="prune_batch_size" type="number" min="1" max="5000" required></label>
+                        <div class="security-policy-actions"><button type="submit" class="btn btn-primary" id="btn-security-policy-save" disabled>保存安全策略</button></div>
+                    </form>
+                    <p id="security-policy-status" class="security-policy-status" role="status" aria-live="polite" aria-atomic="true"></p>
+                </section>
+                <section class="security-policy-card" aria-labelledby="login-access-title">
+                    <div class="security-policy-heading">
+                        <h2 id="login-access-title">登录黑名单与白名单</h2>
+                        <button type="button" class="btn btn-sm" id="btn-login-access-reload">重新加载</button>
+                    </div>
+                    <p class="session-help">每行填写一条，支持单个 IPv4、IPv6 地址或账号。黑名单优先。某类白名单为空时，该类不限制。IP 和账号白名单均有条目时，登录需要同时匹配两份名单。规则用于新登录和注册，已登录设备可在用户管理中强制退出。</p>
+                    <form id="login-access-form" class="security-policy-grid login-access-grid">
+                        <label>IP 黑名单<textarea name="ip_blacklist" rows="4" maxlength="6500" spellcheck="false"></textarea></label>
+                        <label>IP 白名单<textarea name="ip_whitelist" rows="4" maxlength="6500" spellcheck="false"></textarea></label>
+                        <label>账号黑名单<textarea name="account_blacklist" rows="4" maxlength="6500" spellcheck="false"></textarea></label>
+                        <label>账号白名单<textarea name="account_whitelist" rows="4" maxlength="6500" spellcheck="false"></textarea></label>
+                        <div class="security-policy-actions"><button type="submit" class="btn btn-primary" id="btn-login-access-save" disabled>保存登录名单</button></div>
+                    </form>
+                    <p id="login-access-status" class="security-policy-status" role="status" aria-live="polite"></p>
+                </section>
             </section>
 
             <section class="page" id="page-tasks">
@@ -275,54 +346,14 @@
 
             <!-- ===================== 平台日志 ===================== -->            <!-- ===================== 管理仪表盘 ===================== -->
             <section class="page" id="page-admin-dashboard">
-                <div class="page-header">
-                    <h1>管理仪表盘</h1>
-                    <p class="page-desc">系统资源与运行状态概览</p>
-                    <div style="margin-top:8px;">
-                        <button class="btn btn-sm" onclick="loadAdminDashboard()">↻ 刷新</button>
-                    </div>
+                <div class="page-header adm-header"><div><h1>管理仪表盘</h1><p class="page-desc">系统资源与运行状态概览</p></div><div class="adm-refresh"><span id="adm-updated" aria-live="polite">等待加载</span><button class="btn btn-sm" onclick="loadAdminDashboard()">↻ 刷新数据</button></div></div>
+                <div class="adm-metrics"><article class="adm-metric adm-metric--users"><div class="adm-metric-heading"><span>用户总数</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.87"/></svg></div><div class="adm-metric-value" id="adm-stat-users">—</div><p>已注册的平台用户</p></article><article class="adm-metric adm-metric--apps"><div class="adm-metric-heading"><span>应用总数</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5 M3 8v10l9 5 9-5V8 M12 13v10"/></svg></div><div class="adm-metric-value" id="adm-stat-apps">—</div><p>平台已部署微应用</p></article><article class="adm-metric adm-metric--running"><div class="adm-metric-heading"><span>运行中</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 12 7-12 7V5"/></svg></div><div class="adm-metric-value" id="adm-stat-running">—</div><p>当前运行的微应用</p></article><article class="adm-metric adm-metric--logs"><div class="adm-metric-heading"><span>日志条目</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5v18h14V3h-3 M9 3h6v4H9z M8 12h8 M8 16h8"/></svg></div><div class="adm-metric-value" id="adm-stat-logs">—</div><p>数据库中的日志记录</p></article></div>
+                <div class="adm-resources">
+                    <article class="adm-panel" id="adm-disk-card"><div class="adm-panel-heading"><h3>磁盘空间</h3><span>存储资源</span></div><div class="adm-resource-value" id="adm-stat-disk">—</div><div class="adm-disk-track"><div id="adm-disk-fill"></div></div><p class="adm-resource-detail" id="adm-disk-detail">等待加载磁盘信息</p></article>
+                    <article class="adm-panel" id="adm-uptime-card"><div class="adm-panel-heading"><h3>平台运行时间</h3><span>本次启动</span></div><div class="adm-resource-value adm-uptime" id="adm-stat-uptime">—</div><p class="adm-resource-detail" id="adm-started">等待加载启动信息</p></article>
                 </div>
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px;">
-                    <div class="stat-card" title="当前平台注册用户总数">
-                        <div class="stat-icon">👤</div>
-                        <div class="stat-value" id="adm-stat-users">-</div>
-                        <div class="stat-label">用户总数</div>
-                    </div>
-                    <div class="stat-card" title="已部署的微应用总数">
-                        <div class="stat-icon">📦</div>
-                        <div class="stat-value" id="adm-stat-apps">-</div>
-                        <div class="stat-label">应用总数</div>
-                    </div>
-                    <div class="stat-card" title="当前正在运行的微应用">
-                        <div class="stat-icon">▶</div>
-                        <div class="stat-value" id="adm-stat-running">-</div>
-                        <div class="stat-label">运行中</div>
-                    </div>
-                    <div class="stat-card" title="平台日志总条目数">
-                        <div class="stat-icon">📄</div>
-                        <div class="stat-value" id="adm-stat-logs">-</div>
-                        <div class="stat-label">日志条目</div>
-                    </div>
-                    <div class="stat-card" id="adm-disk-card" title="">
-                        <div class="stat-icon">💾</div>
-                        <div class="stat-value" id="adm-stat-disk">-</div>
-                        <div class="stat-label">磁盘使用率</div>
-                        <div style="height:4px;background:var(--navy-700);border-radius:2px;margin-top:6px;overflow:hidden;">
-                            <div id="adm-disk-fill" style="height:100%;width:0%;border-radius:2px;transition:width 0.5s;"></div>
-                        </div>
-                    </div>
-                    <div class="stat-card" id="adm-uptime-card" title="">
-                        <div class="stat-icon">⏱</div>
-                        <div class="stat-value" id="adm-stat-uptime">-</div>
-                        <div class="stat-label">运行时间</div>
-                    </div>
-                </div>
-                <div class="admin-section" style="margin-top:8px;">
-                    <h3 style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text-primary);">最近审计日志</h3>
-                    <pre id="adm-recent-audit" style="font-family:Consolas,Monaco,monospace;font-size:12px;line-height:1.6;color:var(--gray-300);background:#0a0f1a;border:1px solid var(--border-color);border-radius:6px;padding:12px;max-height:200px;overflow-y:auto;white-space:pre-wrap;word-break:break-all;"><code>点击刷新加载...</code></pre>
-                </div>
+                <div class="adm-panel adm-audit"><div class="adm-panel-heading"><h3>最近审计日志</h3><span>最近操作记录</span></div><pre id="adm-recent-audit"><code>正在加载...</code></pre></div>
             </section>
-
 
             <section class="page" id="page-admin-upgrade">
                 <div class="page-header">
@@ -341,7 +372,7 @@
                             <button class="btn btn-primary" id="btn-upload-upgrade" disabled>⬆ 上传</button>
                         </div>
                         <div id="upgrade-file-info" style="margin-top:8px;font-size:13px;color:var(--text-muted);"></div>
-                        <div id="upgrade-upload-status" style="margin-top:6px;font-size:13px;"></div>
+                        <div id="upgrade-upload-status" role="status" style="margin-top:6px;font-size:13px;"></div>
                     </div>
                 </div>
                 <div class="admin-section">
@@ -354,10 +385,10 @@
                     </div>
                 </div>
                                 <div class="admin-section">
-                    <h3 style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text-primary);">版本回滚</h3>
+                    <h3 style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text-primary);">平台代码快照</h3>
                     <p style="font-size:13px;color:var(--text-muted);margin-bottom:12px;">
-                        从升级快照恢复项目文件到指定版本。不会影响数据库、日志和已上传的文件。
-                        每次上传升级包时会自动创建快照，也可手动创建。
+                        此处列出平台代码快照。已签名历史版本的回滚由运维在服务器上通过独立更新器执行。
+                        代码回滚保留当前数据库。
                     </p>
                     <div style="margin-bottom:10px;display:flex;gap:8px;flex-wrap:wrap;">
                         <button class="btn btn-sm btn-primary" id="btn-manual-backup" onclick="handleManualBackup()">💾 一键备份</button>
@@ -365,7 +396,7 @@
                     </div>
                     <div class="table-container">
                         <table class="data-table" id="rollback-table">
-                            <thead><tr><th style="width:32px;">#</th><th>版本</th><th>快照时间</th><th>大小</th><th class="col-actions">操作</th></tr></thead>
+                            <thead><tr><th style="width:32px;">#</th><th>版本</th><th>快照时间</th><th>大小</th></tr></thead>
                             <tbody></tbody>
                         </table>
                     </div>
@@ -376,11 +407,10 @@
 
             <section class="page" id="page-admin-memory">
                 <div class="page-header">
-                    <h1>内存统计</h1>
-                    <p class="page-desc">系统、平台与各微应用的内存占用（自动每 10 秒刷新）</p>
+                    <h1>系统性能统计</h1>
+                    <p class="page-desc">服务器 CPU、内存及微应用内存占用（每 10 秒刷新）</p>
                     <div style="margin-top:12px;display:flex;gap:8px;align-items:center;">
                         <button class="btn btn-sm" id="btn-refresh-memory">↻ 刷新</button>
-                        <span style="font-size:12px;color:var(--text-muted);" id="memory-refresh-tip">自动刷新中</span>
                     </div>
                 </div>
                 <div id="memory-stats-content"><p style="color:var(--text-muted);">加载中...</p></div>
@@ -390,13 +420,14 @@
             <section class="page" id="page-admin-logs">
                 <div class="page-header">
                     <h1>平台日志</h1>
-                    <p class="page-desc">查看平台运行日志、审计日志和微应用日志文件</p>
+                    <p class="page-desc">默认查看当天平台运行日志、审计日志和微应用日志文件（按服务器日期）</p>
                     <div class="log-toolbar" style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                         <button class="btn btn-sm" id="btn-refresh-platform-logs">↻ 刷新</button>
                         <div style="display:flex;gap:4px;background:var(--navy-800);border-radius:6px;padding:3px;">
                             <button class="btn btn-sm log-tab active" data-log-type="platform" style="background:var(--navy-600);border:none;padding:5px 12px;border-radius:4px;cursor:pointer;">📋 运行日志</button>
                             <button class="btn btn-sm log-tab" data-log-type="audit" style="background:transparent;border:none;padding:5px 12px;border-radius:4px;cursor:pointer;color:var(--text-muted);">🔍 审计日志</button>
                         </div>
+                        <label><input type="checkbox" id="platform-log-history"> 包含历史文件</label>
                         <select id="platform-log-select" style="background:var(--navy-700);color:var(--text-primary);border:1px solid var(--border-color);padding:5px 10px;border-radius:6px;font-size:12px;">
                             <option value="platform.log">平台日志 (platform.log)</option>
                         </select>
@@ -578,10 +609,36 @@
                 </div>
             </div>
         </div>
+        <dialog id="permission-dialog" class="permission-dialog" aria-labelledby="permission-title" aria-describedby="permission-description">
+            <div class="modal-header">
+                <h2 id="permission-title">应用权限</h2>
+                <button type="button" class="modal-close" id="btn-permission-close" aria-label="关闭应用权限">&times;</button>
+            </div>
+            <p id="permission-description">无权限不可见应用；仅访问可使用运行中的应用；可管理包含访问、启停和运行设置。</p>
+            <div id="permission-list" class="permission-list" aria-busy="false"></div>
+            <p id="permission-status" class="permission-status" role="status" aria-live="polite" aria-atomic="true"></p>
+            <div class="permission-footer">
+                <button type="button" class="btn" id="btn-permission-reload">重新加载</button>
+                <button type="button" class="btn btn-primary" id="btn-permission-save" disabled>保存权限</button>
+            </div>
+        </dialog>
+        <dialog id="session-dialog" class="session-dialog" aria-labelledby="session-title">
+            <div class="modal-header"><div><p class="security-eyebrow">DEVICE LEDGER</p><h2 id="session-title">登录设备</h2></div><button type="button" class="modal-close" id="btn-session-close" aria-label="关闭登录设备">&times;</button></div>
+            <p class="session-help">查看当前账号的登录设备。服务端撤销完成后，本机才会清除登录凭据。</p>
+            <div id="session-list" class="session-list" aria-busy="false"></div>
+            <p id="session-status" class="session-ui-status" role="status" aria-live="polite" aria-atomic="true"></p>
+            <div class="session-footer"><button type="button" class="btn" id="btn-session-reload">重新加载</button><button type="button" class="btn btn-danger" id="btn-session-logout-others">退出其他设备</button></div>
+        </dialog>
+        <dialog id="admin-session-dialog" class="session-dialog" aria-labelledby="admin-session-title">
+            <div class="modal-header"><div><p class="security-eyebrow">USER SESSIONS</p><h2 id="admin-session-title">用户登录会话</h2></div><button type="button" class="modal-close" id="btn-admin-session-close" aria-label="关闭用户会话">&times;</button></div>
+            <div id="admin-session-list" class="session-list" aria-busy="false"></div>
+            <p id="admin-session-status" class="session-ui-status" role="status" aria-live="polite" aria-atomic="true"></p>
+            <div class="session-footer"><button type="button" class="btn" id="btn-admin-session-reload">重新加载</button><button type="button" class="btn btn-danger" id="btn-admin-session-revoke-all">强制退出全部设备</button></div>
+        </dialog>
         <!-- 全局提示 -->
         <div class="toast-container" id="toast-container"></div>
     </div>
 
-    <script src="/static/js/app.js"></script>
+    <script src="/static/js/app.js?v=__ASSET_VERSION__"></script>
 </body>
 </html>

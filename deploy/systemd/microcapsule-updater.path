@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the MicroCapsule update queue
+
+[Path]
+PathExistsGlob=/var/lib/microcapsule-updater/jobs/*/.ready
+Unit=microcapsule-updater.service
+
+[Install]
+WantedBy=multi-user.target

@@ -3,6 +3,18 @@
 import os
 
 
+def _parse_proc_statm(content: str) -> int:
+    """解析 /proc/<pid>/statm 文本，返回 RSS KB；格式异常返回 0"""
+    try:
+        parts = content.split()
+        if len(parts) < 2:
+            return 0
+        resident_pages = int(parts[1])
+        return resident_pages * os.sysconf("SC_PAGE_SIZE") // 1024
+    except (ValueError, OSError):
+        return 0
+
+
 def clamp_page(page, page_size, max_size: int = 100):
     """分页参数钳制：page >= 1，1 <= page_size <= max_size"""
     try:
@@ -79,7 +91,7 @@ def strip_internal_cookie(cookie_header: str) -> str:
     parts = [
         c.strip()
         for c in cookie_header.split(";")
-        if not c.strip().lower().startswith(INTERNAL_COOKIE_PREFIX)
+        if not c.strip().lower().startswith((INTERNAL_COOKIE_PREFIX, "mc_app_"))
     ]
     return "; ".join(parts)
 

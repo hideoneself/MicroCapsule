@@ -4,7 +4,6 @@
 统一捕获未处理的异常，返回结构化的 JSON 错误响应。
 """
 import re
-import traceback
 import logging
 
 from fastapi import Request
@@ -22,11 +21,9 @@ class ErrorHandlerMiddleware(BaseHTTPMiddleware):
             response = await call_next(request)
             return response
         except Exception as exc:
-            # 记录完整堆栈
-            logger.error(
-                f"Unhandled error: {request.method} {request.url.path}\n"
-                f"{traceback.format_exc()}"
-            )
+            # Arbitrary exception strings/tracebacks may contain credentials and
+            # bind paths; never write them into the API-delivered platform log.
+            logger.error("Unhandled request failed method=%s", request.method)
 
             return JSONResponse(
                 status_code=500,

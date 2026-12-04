@@ -3,13 +3,14 @@
 
 提供进程级隔离的微应用运行环境，支持：
 - ZIP 解压与结构校验
-- venv 虚拟环境克隆
+- Bubblewrap 内创建独立 venv 虚拟环境
 - 离线 Wheel 依赖安装（--no-index --find-links）
 - 独立子进程调度与 PID 管理
 - 实时 stdout/stderr 日志捕获（带批量写入优化）
-- 内存资源限制（OOM 保护）
+- 执行前强制进入 cgroup，限制内存、CPU 配额和进程数量
 """
 import collections
+from concurrent.futures import ThreadPoolExecutor
 import datetime
 import json
 import os
@@ -37,6 +38,16 @@ from app.database import utcnow
 from app.models.app import MicroApp, AppLog
 
 logger = logging.getLogger(__name__)
+
+# Linux parent-death signaling follows the thread that creates the child.
+# Recovery/request threads may finish while an app must continue running.
+# Keep the creator alive for the platform lifetime; retain --die-with-parent.
+_process_launcher = ThreadPoolExecutor(max_workers=1, thread_name_prefix='microapp-launcher')
+
+
+def spawn_app_process(*args, **kwargs):
+    return _process_launcher.submit(subprocess.Popen, *args, **kwargs).result()
+
 
 # 默认端口起始值
 PORT_BASE = 5000
@@ -184,37 +195,63 @@ def cgroup_base() -> str:
         with open("/proc/self/cgroup", "r") as f:
             rel = parse_cgroup_path(f.read())
         if rel:
-            return os.path.join("/sys/fs/cgroup", rel.lstrip("/"))
+            path = os.path.join("/sys/fs/cgroup", rel.lstrip("/"))
+            # systemd places the platform in an empty leaf so the delegated
+            # service root can enable controllers for sibling app groups.
+            return os.path.dirname(path) if os.path.basename(path) == "platform" else path
     except OSError:
         pass
     return ""
 
 
+_cgroup_setup_lock = threading.Lock()
+_live_sandboxes = {}
+_live_lock = threading.Lock()
+
+
 def setup_cgroup(app_id: str, memory_mb: int) -> str:
-    """
-    为应用创建 cgroup 并写入 memory.max。返回 cgroup 路径；不可用时返回空串。
-    需要 systemd 单元含 Delegate=yes 且 cgroup v2。
-    """
+    """Prepare a delegated cgroup with mandatory memory, CPU and PID limits."""
+    if not APP_ID_RE.fullmatch(app_id):
+        return ""
     base = cgroup_base()
     if not base:
         return ""
-    cg = os.path.join(base, "apps", app_id)
+    parent = Path(base) / "apps"
+    cg = parent / app_id
     try:
-        os.makedirs(cg, exist_ok=True)
-    except OSError:
+        with _cgroup_setup_lock:
+            for node in (Path(base), parent):
+                node.mkdir(exist_ok=True)
+                available = (node / "cgroup.controllers").read_text().split()
+                if not {"cpu", "memory", "pids"}.issubset(available):
+                    raise OSError("cpu/memory/pids controllers are not delegated")
+                (node / "cgroup.subtree_control").write_text("+cpu +memory +pids")
+            service_limit = (Path(base) / 'memory.max').read_text().strip()
+            if service_limit == 'max':
+                meminfo = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
+                service_limit = int(meminfo['MemTotal'].split()[0]) * 1024 * 3 // 4
+            apps_budget = int(service_limit) - getattr(settings, 'platform_reserve_mb', 256) * 1048576
+            if apps_budget < 64 * 1048576:
+                raise OSError('Insufficient service memory budget for isolated apps')
+            (parent / 'memory.max').write_text(str(apps_budget))
+            (parent / 'memory.swap.max').write_text('0')
+            cg.mkdir(exist_ok=True)
+            # Do not reuse an occupied group, including leftovers from a failed run.
+            if (cg / "cgroup.procs").read_text().strip():
+                raise OSError("Application cgroup is still occupied")
+            limits = {
+                "memory.max": str(max(int(memory_mb), 64) * 1024 * 1024),
+                "memory.swap.max": "0",
+                "memory.oom.group": "1",
+                "pids.max": str(getattr(settings, "sandbox_pids_limit", 128)),
+                "cpu.max": f"{int(getattr(settings, 'sandbox_cpu_quota', 1.0) * 100000)} 100000",
+            }
+            for name, value in limits.items():
+                (cg / name).write_text(value)
+        return str(cg)
+    except (OSError, ValueError) as error:
+        logger.error("Cannot configure application cgroup")
         return ""
-    try:
-        mem_bytes = max(int(memory_mb or 2048), 64) * 1024 * 1024
-        with open(os.path.join(cg, "memory.max"), "w") as f:
-            f.write(str(mem_bytes))
-    except OSError:
-        return ""
-    try:
-        with open(os.path.join(cg, "memory.swap.max"), "w") as f:
-            f.write("0")
-    except OSError:
-        pass
-    return cg
 
 
 def move_pid_to_cgroup(cg: str, pid: int) -> bool:
@@ -329,59 +366,9 @@ def build_bwrap_command(
     cpu_limit_s: int,
     share_net: bool = True,
 ) -> list:
-    """
-    构建 rootless bubblewrap 容器启动命令（文件系统/用户/PID 命名空间隔离）。
-
-    - --unshare-all：用户/挂载/PID/IPC/UTS 隔离；share_net=True 时 --share-net 保留宿主网络
-      （平台代理经 127.0.0.1 访问，但应用也获得宿主全量网络访问，可由配置关闭）
-    - --die-with-parent：bwrap 退出时容器内进程随之终止
-    - 平台根目录以 tmpfs 覆盖（仅重新挂载本应用目录），config.ini / data / 其他应用对应用不可见
-    - /usr /lib /lib64 /etc /var /sys 只读绑定，应用无法篡改系统文件
-    - cgroup 由平台侧继续施加内存限制；CPU 时间由 RLIMIT_CPU 限制
-    """
-    apps_dir = os.path.normpath(settings.apps_dir)
-    platform_root = os.path.dirname(apps_dir) or "/"
-    app_path = os.path.join(apps_dir, app_id)
-    # 防止 apps_dir 直接配置在根下时把整个 / 覆盖成 tmpfs
-    hide_root = platform_root if platform_root != "/" else ""
-
-    cmd = [
-        "/usr/bin/bwrap",
-        "--unshare-all",
-    ]
-    if share_net:
-        cmd += ["--share-net"]
-    cmd += ["--die-with-parent", "--new-session",
-        "--ro-bind-try", "/usr", "/usr",
-        "--ro-bind-try", "/lib", "/lib",
-        "--ro-bind-try", "/lib64", "/lib64",
-        "--ro-bind-try", "/etc", "/etc",
-        "--ro-bind-try", "/var", "/var",
-        "--ro-bind-try", "/sys", "/sys",
-        "--proc", "/proc",
-        "--dev", "/dev",
-        "--tmpfs", "/tmp",
-        "--tmpfs", "/run",
-    ]
-    if hide_root:
-        cmd += ["--tmpfs", hide_root]  # 隐藏平台数据目录
-    # 若 data/logs/uploads 配置在平台根目录之外，也一并隐藏
-    for extra_dir in (settings.data_dir, settings.logs_dir, settings.uploads_dir):
-        e = os.path.normpath(extra_dir or "")
-        if not e or e == "/" or e == app_path:
-            continue
-        if hide_root and (e == hide_root or e.startswith(hide_root + os.sep)):
-            continue  # 已被 hide_root 的 tmpfs 覆盖
-        cmd += ["--tmpfs", e]
-    cmd += [
-        "--bind", app_dir, app_path,   # 仅暴露本应用目录（原路径，保证绝对路径兼容）
-        "--bind", app_dir, "/app",    # 便捷路径
-        "--chdir", app_path,
-    ]
-    if cpu_limit_s and cpu_limit_s > 0:
-        cmd.append(f"--rlimit=cpu={int(cpu_limit_s)}:{int(cpu_limit_s)}")
-    cmd += [python_path, main_py]
-    return cmd
+    """Compatibility entry point; CPU limits are applied by the trusted launcher."""
+    from app.services.bubblewrap import build_command
+    return build_command([python_path, main_py], app_dir, share_net=share_net)
 
 
 class SandboxError(Exception):
@@ -438,6 +425,7 @@ class MicroAppSandbox:
 
     def __init__(self, app: MicroApp, db: Session):
         self.app = app
+        self.app_id = app.app_id  # Immutable identity for background threads after Session.close().
         self.db = db
         self.app_dir = os.path.normpath(
             os.path.join(settings.apps_dir, app.app_id)
@@ -580,115 +568,109 @@ class MicroAppSandbox:
     # 虚拟环境管理
     # ----------------------------------------------------------------
 
-    def create_venv(self) -> Optional[str]:
-        """为微应用创建隔离的 venv 虚拟环境（支持降级到系统 Python）"""
+    def _require_bwrap(self):
+        if settings.container_runtime != "bwrap":
+            raise SandboxError("Python 微应用要求 container_runtime=bwrap，请完成 Bubblewrap 配置")
+        if not shutil.which("/usr/bin/bwrap"):
+            raise SandboxError("未安装 /usr/bin/bwrap，已拒绝启动；不会降级到普通进程")
+
+    def _bwrap_command(self, command, *, share_net, preparing=False):
+        from app.services.bubblewrap import build_command, launcher_command
+        self._require_bwrap()
+        if not self._cgroup_path:
+            self._cgroup_path = setup_cgroup(
+                self.app_id,
+                self.app.max_memory_mb or settings.default_max_memory_mb,
+            )
+        if not self._cgroup_path:
+            raise SandboxError("cgroup 资源限制不可用，已拒绝启动；请检查 systemd DelegateSubgroup=platform")
+        try:
+            wrapped = build_command(command, self.app_dir, share_net=share_net,
+                                    port=self.app.port or 5000)
+        except ValueError as error:
+            raise SandboxError(str(error)) from error
+        from app.services.operations import cpu_budget
+        return launcher_command(wrapped, self._cgroup_path, 300 if preparing else cpu_budget(self.app))
+
+    def _docker_runtime(self):
+        from app.services.docker_python_runtime import DockerPythonRuntime, uses_docker_python
+        return DockerPythonRuntime(self.db) if uses_docker_python(self.app) else None
+
+    def create_venv(self) -> str:
+        """Create the application environment inside its filesystem sandbox."""
+        docker = self._docker_runtime()
+        if docker is not None:
+            docker.prepare(self.app)
+            return self.venv_dir
+        from app.services.bubblewrap import clean_environment
+        self._require_bwrap()
+        # Do not follow an app-supplied symlink while creating the environment.
+        if os.path.islink(self.app_dir) or os.path.islink(self.venv_dir):
+            raise SandboxError("应用目录或 venv 不能是符号链接")
         if os.path.exists(self.venv_dir):
             shutil.rmtree(self.venv_dir)
+        base_python = getattr(sys, "_base_executable", sys.executable)
+        command = self._bwrap_command(
+            [base_python, "-I", "-S", "-m", "venv", "--copies", self.venv_dir],
+            share_net=False, preparing=True,
+        )
         try:
-            subprocess.run(
-                [sys.executable, "-m", "venv", self.venv_dir],
-                check=True, capture_output=True, timeout=60,
-            )
-        except subprocess.CalledProcessError:
-            try:
-                logger.warning("venv 创建失败，尝试 EnvBuilder 模式...")
-                if os.path.exists(self.venv_dir):
-                    shutil.rmtree(self.venv_dir)
-                from venv import EnvBuilder
-                builder = EnvBuilder(
-                    system_site_packages=False,
-                    clear=True,
-                    symlinks=False,
-                    with_pip=True,
-                )
-                builder.create(self.venv_dir)
-            except (SystemExit, subprocess.CalledProcessError):
-                logger.warning("venv 完全创建失败，将使用系统 Python 运行应用")
-                self.venv_dir = None
+            result = subprocess.run(command, capture_output=True, text=True,
+                                    timeout=90, env=clean_environment())
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise SandboxError(f"隔离环境创建失败: {error}") from error
+        if result.returncode:
+            raise SandboxError("隔离环境创建失败（请检查 Bubblewrap/AppArmor/cgroup）: " + result.stderr[-1500:])
         return self.venv_dir
 
     def install_dependencies(self) -> None:
-        """
-        离线安装微应用依赖。
-
-        如果存在 requirements.txt 且 packages/ 目录中有 .whl 文件，
-        则使用 --no-index --find-links 进行离线安装。
-        """
+        """Install binary wheels offline, inside Bubblewrap with networking disabled."""
+        from app.services.bubblewrap import clean_environment
+        if self._docker_runtime() is not None:
+            # Agent prepare performs both virtualenv creation and offline pip.
+            return
         req_file = os.path.join(self.app_dir, "requirements.txt")
-        packages_dir = os.path.join(self.app_dir, "packages")
-
         if not os.path.exists(req_file):
-            return  # 无额外依赖
-
-        # 如果没有 venv（创建失败降级），直接使用系统 Python 的 pip 安装
-        if not self.venv_dir:
-            self._write_log("system", "无虚拟环境，尝试使用系统 pip 安装依赖")
-            pip_cmd = [sys.executable, "-m", "pip", "install", "-r", req_file]
-            if os.path.exists(packages_dir):
-                self._write_log("system", f"使用离线包目录: {packages_dir}")
-                pip_cmd.extend(["--no-index", "--find-links", packages_dir])
-            try:
-                cmd_str = " ".join(pip_cmd)
-                self._write_log("system", f"执行: {cmd_str}")
-                result = subprocess.run(pip_cmd, capture_output=True, timeout=120)
-                if result.returncode == 0:
-                    self._write_log("system", "系统 pip 安装依赖成功")
-                else:
-                    err = (result.stderr or b"").decode("utf-8", errors="replace")[-300:]
-                    self._write_log("system", f"系统 pip 安装失败: {err}")
-            except Exception as e:
-                self._write_log("system", f"系统 pip 安装异常: {e}")
             return
-
-        pip_path = os.path.join(self.venv_dir, "bin", "pip")
-        if os.name == "nt":  # Windows 兼容
-            pip_path = os.path.join(self.venv_dir, "Scripts", "pip.exe")
-
-        if not os.path.exists(pip_path):
-            logger.warning("pip 未找到，跳过依赖安装")
-            return
-
-        cmd = [pip_path, "install"]
-
-        if os.path.exists(packages_dir):
-            whl_files = list(Path(packages_dir).glob("*.whl"))
-            if whl_files:
-                cmd.extend(["--no-index", "--find-links", packages_dir])
-
-        cmd.extend(["-r", req_file])
-
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=300
-        )
-        if result.returncode != 0:
-            error_msg = result.stderr[-500:] if result.stderr else "未知错误"
-            self._write_log("system", f"依赖安装失败: {error_msg}")
-            raise SandboxError(f"依赖安装失败: {error_msg}")
-
-        self._write_log("system", "依赖安装完成")
+        if not self.venv_dir or not os.path.isfile(os.path.join(self.venv_dir, "bin", "python")):
+            raise SandboxError("应用虚拟环境不可用，禁止使用平台 Python 安装依赖")
+        python_path = os.path.join(self.venv_dir, "bin", "python")
+        command = self._bwrap_command([
+            python_path, "-I", "-m", "pip", "--isolated", "install", "--no-index",
+            "--only-binary=:all:", "--no-cache-dir", "--disable-pip-version-check",
+            "--find-links", os.path.join(self.app_dir, "packages"), "-r", req_file,
+        ], share_net=False, preparing=True)
+        try:
+            result = subprocess.run(command, capture_output=True, text=True,
+                                    timeout=300, env=clean_environment())
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise SandboxError(f"隔离依赖安装失败: {error}") from error
+        if result.returncode:
+            raise SandboxError("离线依赖安装失败，请补齐 packages/*.whl: " + result.stderr[-1500:])
+        self._write_log("system", "依赖已在 Bubblewrap 内离线安装完成")
 
     # ----------------------------------------------------------------
     # 子进程执行与生命周期
     # ----------------------------------------------------------------
 
     def write_runtime_config(self):
-        """将运行时配置写入微应用目录，供运行时读取"""
-        config_path = os.path.join(self.app_dir, "runtime_config.json")
+        """Atomically replace config files without following app-created symlinks."""
+        if os.path.islink(self.app_dir):
+            raise SandboxError("应用目录不能是符号链接")
         try:
-            config = json.loads(self.app.runtime_config or "{}")
-            with open(config_path, "w", encoding="utf-8") as f:
-                json.dump(config, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
-        # 写入 .env 文件（供微应用读取）
-        env_path = os.path.join(self.app_dir, ".env")
-        try:
-            env_content = self.app.runtime_env or ""
-            if env_content:
-                with open(env_path, "w", encoding="utf-8") as f:
-                    f.write(env_content + "\n")
-        except Exception:
-            pass
+            config = json.dumps(json.loads(self.app.runtime_config or "{}"), ensure_ascii=False, indent=2)
+            contents = {"runtime_config.json": config, ".env": self.app.runtime_env or ""}
+            for name, content in contents.items():
+                fd, temporary = tempfile.mkstemp(prefix=".mc-config-", dir=self.app_dir)
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                        stream.write(content + "\n")
+                    os.replace(temporary, os.path.join(self.app_dir, name))
+                finally:
+                    if os.path.exists(temporary):
+                        os.unlink(temporary)
+        except (OSError, ValueError) as error:
+            raise SandboxError(f"无法写入应用配置: {error}") from error
 
     def start(self) -> int:
         """
@@ -696,178 +678,32 @@ class MicroAppSandbox:
 
         返回 PID，并在独立线程中捕获 stdout/stderr。
         """
+        docker = self._docker_runtime()
+        if docker is not None:
+            return docker.start(self.app).pid
+        from app.services.operations import STOPPING
+        if STOPPING.is_set():
+            raise SandboxError('平台正在停止，已取消应用启动')
         main_py = os.path.join(self.app_dir, "main.py")
         if not os.path.exists(main_py):
             raise SandboxError(f"main.py 不存在于 {self.app_dir}")
 
+        from app.services.bubblewrap import clean_environment
+        if not self.venv_dir:
+            raise SandboxError("应用虚拟环境不可用")
         python_path = os.path.join(self.venv_dir, "bin", "python")
-        if os.name == "nt":
-            python_path = os.path.join(self.venv_dir, "Scripts", "python.exe")
-
-        if not os.path.exists(python_path):
-            python_path = sys.executable  # 降级使用系统 Python
-
-        # ---- 沙箱加固：容器 / 资源限制 / 独立用户 / seccomp ----
-        run_user = ""
-        memory_mb = self.app.max_memory_mb or settings.default_max_memory_mb
-        cpu_limit_s = self.app.max_cpu_time_s or settings.default_max_cpu_time_s
-
-        # cgroup v2 内存限制（需 systemd 单元 Delegate=yes；不可用则自动降级）
-        cgroup_path = setup_cgroup(self.app.app_id, memory_mb)
-        self._cgroup_path = cgroup_path
-        if not cgroup_path:
-            logger.warning(
-                f"cgroup 不可用，应用 {self.app.app_id} 的内存限制未强制"
-                "（请确认 systemd 单元含 Delegate=yes）"
-            )
-
-        # 容器沙箱模式（rootless bubblewrap）：文件系统/用户/PID 命名空间隔离
-        sandbox_mode = "plain"
-        if settings.container_runtime == "bwrap":
-            if shutil.which("bwrap"):
-                sandbox_mode = "bwrap"
-            else:
-                logger.warning(
-                    f"bubblewrap (bwrap) 未安装，应用 {self.app.app_id} 降级为进程级沙箱"
-                )
-
-        if sandbox_mode == "bwrap":
-            logger.info(f"应用 {self.app.app_id} 使用容器沙箱（bwrap）运行")
-            # bwrap 用户命名空间映射后无需 chgrp；运行时配置仍收紧权限
-            for fname in ("runtime_config.json", ".env"):
-                fp = os.path.join(self.app_dir, fname)
-                if os.path.exists(fp):
-                    try:
-                        os.chmod(fp, 0o600)
-                    except (OSError, AttributeError):
-                        pass
-        else:
-            # 独立用户隔离依赖 cgroup：stop 时通过 cgroup.kill 终止整棵子进程树，
-            # 否则 sudo 子进程无法由非 root 平台用户可靠终止。
-            run_user = (settings.sandbox_user or "").strip() or ""
-            if run_user and not cgroup_path:
-                logger.warning(
-                    f"沙箱用户隔离要求 cgroup 可用，应用 {self.app.app_id} 降级为平台同用户运行"
-                )
-                run_user = ""
-
-            if run_user:
-                gid = resolve_user_gid(run_user)
-                if gid is None:
-                    logger.warning(f"沙箱用户 {run_user} 不存在，降级为平台同用户运行")
-                    run_user = ""
-                elif not apply_app_dir_permissions(self.app_dir, gid):
-                    logger.warning(
-                        "应用目录权限调整失败（平台用户可能不在沙箱用户组），"
-                        "降级为平台同用户运行"
-                    )
-                    run_user = ""
-                else:
-                    if self.venv_dir and os.path.isdir(self.venv_dir):
-                        apply_app_dir_permissions(self.venv_dir, gid)
-                    # 运行时配置改为属主可写、沙箱组可读
-                    for fname in ("runtime_config.json", ".env"):
-                        fp = os.path.join(self.app_dir, fname)
-                        if os.path.exists(fp):
-                            try:
-                                os.chmod(fp, 0o640)
-                                os.chgrp(fp, gid)
-                            except (OSError, AttributeError):
-                                pass
-            else:
-                # 平台同用户模式：收紧运行时配置权限（内含密钥）
-                for fname in ("runtime_config.json", ".env"):
-                    fp = os.path.join(self.app_dir, fname)
-                    if os.path.exists(fp):
-                        try:
-                            os.chmod(fp, 0o600)
-                        except (OSError, AttributeError):
-                            pass
-
-        seccomp_file = ""
-        # bwrap 已提供用户/挂载命名空间隔离，不再叠加 seccomp
-        if settings.seccomp_enabled and sandbox_mode != "bwrap":
-            seccomp_file = write_seccomp_filter_file()
-            if not seccomp_file:
-                logger.warning("seccomp 过滤未启用（非 x86_64 或生成失败）")
-        self._seccomp_file = seccomp_file
-
-        # 检测 setpriv 能力：老版本（CentOS 7 util-linux 2.23）缺少加固选项，需裁剪
-        setpriv_caps = _setpriv_hardening_caps()
-
-        if sandbox_mode == "bwrap":
-            cmd = build_bwrap_command(
-                python_path=python_path,
-                main_py=main_py,
-                app_dir=self.app_dir,
-                app_id=self.app.app_id,
-                cpu_limit_s=cpu_limit_s,
-                share_net=settings.container_share_net,
-            )
-        else:
-            cmd = build_run_command(
-                python_path=python_path,
-                main_py=main_py,
-                cpu_limit_s=cpu_limit_s,
-                seccomp_file=seccomp_file,
-                sandbox_user=run_user,
-                caps=setpriv_caps,
-            )
+        if not os.path.isfile(python_path):
+            raise SandboxError("应用虚拟环境 Python 不存在；不会降级使用平台 Python")
+        network = getattr(self.app, 'network_mode', 'shared')
+        cmd = self._bwrap_command([python_path, main_py], share_net=settings.container_share_net and network != 'none')
         self._run_cmd = cmd
-        logger.info(f"沙箱启动命令: {' '.join(cmd)}")
-
-        def _spawn(spawn_cmd):
-            return subprocess.Popen(
-                spawn_cmd,
-                cwd=self.app_dir,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                stdin=subprocess.DEVNULL,
-                env={**os.environ, "APP_PORT": str(self.app.port or 5000), "APP_HOST": "0.0.0.0"},
-            )
-
         try:
-            self._process = _spawn(cmd)
-        except FileNotFoundError:
-            fallback_cmd = None
-            if sandbox_mode == "bwrap":
-                logger.warning("bwrap 执行失败，降级为进程级沙箱")
-                fallback_cmd = build_run_command(
-                    python_path=python_path,
-                    main_py=main_py,
-                    cpu_limit_s=cpu_limit_s,
-                    seccomp_file="",
-                    sandbox_user="",
-                    caps=setpriv_caps,
-                )
-            elif run_user:
-                logger.warning("sudo/setpriv 不可用，降级为平台同用户运行")
-                fallback_cmd = build_run_command(
-                    python_path=python_path,
-                    main_py=main_py,
-                    cpu_limit_s=cpu_limit_s,
-                    seccomp_file=seccomp_file,
-                    sandbox_user="",
-                    caps=setpriv_caps,
-                )
-            if fallback_cmd:
-                self._run_cmd = fallback_cmd
-                self._process = _spawn(fallback_cmd)
-            else:
-                raise
-
-        # 移入 cgroup（独立用户模式下 stop 依赖 cgroup.kill，必须成功）
-        if cgroup_path:
-            if not move_pid_to_cgroup(cgroup_path, self._process.pid):
-                if run_user:
-                    try:
-                        self._process.kill()
-                        self._process.wait(timeout=5)
-                    except Exception:
-                        pass
-                    self._cleanup_cgroup()
-                    raise SandboxError("无法将应用进程移入 cgroup，已中止启动")
-                logger.warning(f"应用 {self.app.app_id} 未能移入 cgroup，内存限制可能未生效")
+            self._process = spawn_app_process(
+                cmd, cwd="/", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                stdin=subprocess.DEVNULL, env=clean_environment(),
+            )
+        except OSError as error:
+            raise SandboxError(f"Bubblewrap 启动失败: {error}") from error
 
         # 启动日志捕获线程
         self._stop_event.clear()
@@ -882,11 +718,6 @@ class MicroAppSandbox:
             daemon=True,
         ).start()
 
-        # 进程退出监控：崩溃/正常退出时同步数据库状态，避免永久"running"
-        threading.Thread(
-            target=self._watch_process,
-            daemon=True,
-        ).start()
 
         # 启动日志批量刷写线程
         self._flush_stop.clear()
@@ -896,10 +727,21 @@ class MicroAppSandbox:
         )
         self._flush_thread.start()
 
-        # 更新数据库
+        if getattr(self.app, 'execution_mode', 'service') == 'service':
+            from app.services.operations import wait_ready
+            try:
+                wait_ready(self._process, self.app.port, getattr(settings, 'app_startup_timeout_s', 30),
+                           getattr(self.app, 'health_path', ''))
+            except RuntimeError as error:
+                raise SandboxError(str(error)) from error
+        # Publish running only after readiness; watcher starts after this commit.
+        self.app.last_error = ''
         self.app.pid = self._process.pid
         self.app.status = "running"
         self.db.commit()
+        with _live_lock:
+            _live_sandboxes[self.app_id] = self
+        threading.Thread(target=self._watch_process, daemon=True).start()
 
         import platform
         self._write_log("system", f"应用已启动")
@@ -914,7 +756,31 @@ class MicroAppSandbox:
         return self._process.pid
 
     def stop(self) -> None:
-        """停止微应用进程"""
+        """停止微应用进程，与同应用的新启动和退出清理串行。"""
+        docker = self._docker_runtime()
+        if docker is not None:
+            return docker.stop(self.app)
+        from app.services.operations import app_operation_lock
+        with app_operation_lock(self.app_id):
+            self._stop_locked()
+
+    def _stop_locked(self) -> None:
+        if not self._cgroup_path:
+            base = cgroup_base()
+            if base:
+                candidate = os.path.join(base, "apps", self.app_id)
+                if os.path.isdir(candidate):
+                    self._cgroup_path = candidate
+        with _live_lock:
+            active = _live_sandboxes.pop(self.app_id, None)
+            if active is not None:
+                active._stop_event.set()
+                active._flush_stop.set()
+                active._close_log_file()
+        self._stop_event.set()
+        # Cancel any pending maintenance recovery after a manual stop.
+        if hasattr(self.app, 'restart_limit'):
+            self.app.restart_count = self.app.restart_limit
         # 停止日志刷写线程
         self._flush_stop.set()
         # 停止前刷写剩余日志
@@ -937,7 +803,7 @@ class MicroAppSandbox:
                     os.kill(self._process.pid, signal.SIGKILL)
                 self._process.wait(timeout=5)
 
-        elif self.app.pid > 0:
+        elif self.app.pid > 0 and settings.container_runtime != "bwrap":
             # 尝试通过 PID 停止（跨会话恢复场景）
             try:
                 if os.name == "nt":
@@ -980,10 +846,7 @@ class MicroAppSandbox:
             os.rmdir(self._cgroup_path)
         except OSError:
             pass
-        try:
-            os.rmdir(os.path.dirname(self._cgroup_path))
-        except OSError:
-            pass
+        # Keep the shared apps/ parent; another application may be starting.
         self._cgroup_path = ""
 
     def _cleanup_seccomp_file(self):
@@ -998,6 +861,9 @@ class MicroAppSandbox:
 
     def get_status(self) -> dict:
         """获取应用运行状态"""
+        docker = self._docker_runtime()
+        if docker is not None:
+            return docker.status(self.app)
         is_running = False
         if self._process:
             is_running = self._process.poll() is None
@@ -1019,7 +885,7 @@ class MicroAppSandbox:
                     is_running = False
 
         return {
-            "app_id": self.app.app_id,
+            "app_id": self.app_id,
             "status": "running" if is_running else "stopped",
             "pid": self.app.pid if is_running else -1,
         }
@@ -1053,44 +919,55 @@ class MicroAppSandbox:
 
         # 短暂等待，避免与手动 stop() 竞争导致状态被误写
         time.sleep(0.5)
-        if self._stop_event.is_set():
-            return  # 手动停止，状态已由 stop() 处理
+        from app.services.operations import app_operation_lock
+        with app_operation_lock(self.app_id):
+            if self._stop_event.is_set():
+                return  # 手动停止，状态已由 stop() 处理
 
-        # 结束捕获/刷写线程并刷写剩余日志
-        self._stop_event.set()
-        self._flush_stop.set()
-        self._flush_buffer_to_db()
-        # 清理 cgroup（进程已退出，目录可移除）
-        self._kill_cgroup()
-        self._cleanup_cgroup()
-        self._cleanup_seccomp_file()
+            with _live_lock:
+                if _live_sandboxes.get(self.app_id) is not self:
+                    return
+                _live_sandboxes.pop(self.app_id, None)
+            # 结束捕获/刷写线程并刷写剩余日志
+            self._stop_event.set()
+            self._flush_stop.set()
+            self._flush_buffer_to_db()
+            # 清理 cgroup（进程已退出，目录可移除）
+            self._kill_cgroup()
+            self._cleanup_cgroup()
+            self._cleanup_seccomp_file()
+            with self._log_lock:
+                self._close_log_file()
 
-        # 使用独立数据库会话更新状态（当前会话可能属于其他线程）
-        try:
-            from app.database import SessionLocal
-            session = SessionLocal()
+            # 使用独立数据库会话更新状态（当前会话可能属于其他线程）
             try:
-                row = (
-                    session.query(MicroApp)
-                    .filter(MicroApp.app_id == self.app.app_id)
-                    .first()
-                )
-                if (
-                    row is not None
-                    and row.pid == self._process.pid
-                    and row.status == "running"
-                ):
-                    row.status = "error"
-                    row.pid = -1
-                    row.port = 0
-                    session.commit()
-                    logger.warning(
-                        f"微应用 {self.app.app_id} 进程已退出 (rc={rc})，状态已置为 error"
+                from app.database import SessionLocal
+                session = SessionLocal()
+                try:
+                    row = (
+                        session.query(MicroApp)
+                        .filter(MicroApp.app_id == self.app_id)
+                        .first()
                     )
-            finally:
-                session.close()
-        except Exception as e:
-            logger.error(f"更新微应用 {self.app.app_id} 退出状态失败: {e}")
+                    if (
+                        row is not None
+                        and row.pid == self._process.pid
+                        and row.status == "running"
+                    ):
+                        completed = rc == 0 and getattr(row, 'execution_mode', 'service') == 'task'
+                        row.status = "stopped" if completed else "error"
+                        row.last_error = '' if completed else f'应用退出，退出码 {rc}（-9 可能为内存超限）'
+                        row.pid = -1
+                        row.port = 0
+                        session.commit()
+                        logger.log(
+                            logging.INFO if completed else logging.WARNING,
+                            f"微应用 {self.app_id} 进程已退出 (rc={rc})，状态已置为 {row.status}"
+                        )
+                finally:
+                    session.close()
+            except Exception as e:
+                logger.error("更新应用退出状态失败 code=runtime_persistence_failed")
 
     def _write_log(self, log_type: str, message: str):
         """写入日志到日志文件（复用句柄，按天/大小轮转）和缓冲队列"""
@@ -1122,7 +999,7 @@ class MicroAppSandbox:
     def _open_log_file(self, today: str):
         """打开当日日志文件（缓存句柄）"""
         try:
-            log_path = os.path.join(settings.logs_dir, f"{self.app.app_id}.{today}.log")
+            log_path = os.path.join(settings.logs_dir, f"{self.app_id}.{today}.log")
             self._log_fp = open(log_path, "a", encoding="utf-8")
             self._log_fp_date = today
             self._log_bytes = os.path.getsize(log_path)
@@ -1136,7 +1013,7 @@ class MicroAppSandbox:
         if self._log_fp is None:
             return
         self._close_log_file()
-        base = os.path.join(settings.logs_dir, f"{self.app.app_id}.{today}")
+        base = os.path.join(settings.logs_dir, f"{self.app_id}.{today}")
         index = 1
         while os.path.exists(f"{base}.{index}.log"):
             index += 1
@@ -1181,20 +1058,26 @@ class MicroAppSandbox:
             session = SessionLocal()
             try:
                 for log_type, message in items:
-                    log = AppLog(app_id=self.app.app_id, log_type=log_type, message=message)
+                    log = AppLog(app_id=self.app_id, log_type=log_type, message=message)
                     session.add(log)
                 session.commit()
             finally:
                 session.close()
         except Exception:
-            logger.warning(f"应用 {self.app.app_id} 日志入库失败，已丢弃 {len(items)} 条")
+            logger.warning(f"应用 {self.app_id} 日志入库失败，已丢弃 {len(items)} 条")
 
-    def get_logs(self, limit: int = 100, offset: int = 0) -> list:
+    def get_logs(self, limit: int = 100, offset: int = 0, include_history: bool = False) -> list:
         """从数据库查询日志"""
+        docker = self._docker_runtime()
+        if docker is not None:
+            return docker.logs(self.app, limit, offset, include_history)
+        query = self.db.query(AppLog).filter(AppLog.app_id == self.app_id)
+        if not include_history:
+            from app.log_utils import local_day_utc_bounds
+            start, end = local_day_utc_bounds()
+            query = query.filter(AppLog.created_at >= start, AppLog.created_at < end)
         logs = (
-            self.db.query(AppLog)
-            .filter(AppLog.app_id == self.app.app_id)
-            .order_by(AppLog.created_at.desc())
+            query.order_by(AppLog.created_at.desc())
             .offset(offset)
             .limit(limit)
             .all()
@@ -1203,14 +1086,18 @@ class MicroAppSandbox:
 
     def cleanup(self):
         """清理应用目录（卸载时调用）"""
-        self.stop()
+        docker = self._docker_runtime()
+        if docker is not None:
+            docker.remove(self.app)
+        else:
+            self.stop()
         with self._log_lock:
             self._close_log_file()
         if os.path.exists(self.app_dir):
             shutil.rmtree(self.app_dir, ignore_errors=True)
         # 删除该应用所有日期的日志文件
         import glob
-        for f in glob.glob(os.path.join(settings.logs_dir, f"{self.app.app_id}.*.log")):
+        for f in glob.glob(os.path.join(settings.logs_dir, f"{self.app_id}.*.log")):
             try:
                 os.remove(f)
             except OSError:
@@ -1226,10 +1113,25 @@ def run_app_in_sandbox(app: MicroApp, db: Session) -> int:
     3. 安装依赖
     4. 启动子进程
     """
+    from app.services.docker_python_runtime import DockerPythonRuntime, uses_docker_python
+    if uses_docker_python(app):
+        return DockerPythonRuntime(db).start(app).pid
     if not _begin_start(app.app_id):
         raise SandboxError("应用正在启动中，请稍候再试")
     sandbox = None
+    from app.services.operations import START_GATE, STOPPING, check_memory, check_disk, directory_bytes
+    acquired = START_GATE.acquire(timeout=600)
     try:
+        if not acquired:
+            raise SandboxError('启动排队超时，请稍后重试')
+        if STOPPING.is_set():
+            raise SandboxError('平台正在停止，已取消应用启动')
+        check_memory(app.max_memory_mb or settings.default_max_memory_mb,
+                     getattr(settings, 'platform_reserve_mb', 256))
+        check_disk(settings.apps_dir)
+        app_path = os.path.join(settings.apps_dir, app.app_id)
+        if directory_bytes(app_path) > getattr(app, 'max_disk_mb', 1024)*1048576:
+            raise SandboxError('应用目录超过磁盘容量上限')
         # 分配端口并落库（全局锁：分配+提交原子化，避免两个应用分到同一端口）
         with _port_alloc_lock:
             app.port = allocate_port(db, app.app_id)
@@ -1243,22 +1145,32 @@ def run_app_in_sandbox(app: MicroApp, db: Session) -> int:
         pid = sandbox.start()
 
         return pid
-    except Exception:
+    except Exception as error:
         # 启动失败时回收端口，避免端口池被泄漏占用
         try:
             db.rollback()
             app.port = 0
+            app.pid = -1
+            app.status = "error"
+            app.last_error = str(error)[:2000]
             db.commit()
         except Exception:
             pass
         # 回收可能已创建的 cgroup
         if sandbox is not None:
             try:
+                sandbox._stop_event.set()
+                sandbox._flush_stop.set()
                 sandbox._kill_cgroup()
                 sandbox._cleanup_cgroup()
+                sandbox._close_log_file()
                 sandbox._cleanup_seccomp_file()
             except Exception:
                 pass
+        if isinstance(error, RuntimeError) and not isinstance(error, SandboxError):
+            raise SandboxError(str(error)) from error
         raise
     finally:
+        if acquired:
+            START_GATE.release()
         _end_start(app.app_id)
