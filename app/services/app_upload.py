@@ -96,12 +96,26 @@ def _validate_docker_metadata(metadata):
         raise HTTPException(400, '应用配置超出 Docker 运行策略，请检查应用 ID、镜像、64–2048 MiB 内存、CPU、PID 和网络设置') from None
 
 
+def _application_root(root, project_root):
+    """Resolve only the root-owned shared apps link created by managed releases."""
+    directory = Path(root)
+    if not directory.is_symlink():
+        return directory
+    release = Path(project_root)
+    shared = release.parent.parent / "apps"
+    if (directory != release / "apps" or release.parent.name != "releases"
+            or directory.lstat().st_uid != 0 or os.readlink(directory) != "../../apps"
+            or shared.is_symlink() or not shared.is_dir()):
+        raise HTTPException(400, "应用安装目录无效")
+    return shared
+
+
 def _replace(zip_path, metadata, runtime_type, db, user, upload_size, safe_filename):
     actor = user.id
     app_id = metadata['app_id']
-    app_root = Path(settings.apps_dir)
+    app_root = _application_root(settings.apps_dir, settings.project_root)
     final = app_root / app_id
-    if app_root.is_symlink() or (os.path.lexists(final) and (final.is_symlink() or not final.is_dir())):
+    if os.path.lexists(final) and (final.is_symlink() or not final.is_dir()):
         raise HTTPException(400, '应用安装目录无效')
     temporary = app_root / f'{app_id}.tmp{uuid.uuid4().hex}'
     backup = None
