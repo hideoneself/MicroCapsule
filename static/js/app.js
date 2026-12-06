@@ -2670,21 +2670,60 @@ function formatTime(iso) {
     }
     // End session management
 
-    const managedGrantPath = '/admin/managed-apis/mysql-reader/mysql-rows-v1/grants/';
+    let managedApps = [];
+    const managedGrantPath = (appId, operation, userId) => '/admin/managed-apis/'
+        + [appId, operation, 'grants', userId].map(encodeURIComponent).join('/');
+
+    function currentManagedOperation() {
+        const app = managedApps.find(item => item.app_id === $('#managed-api-app').value);
+        return app?.operations.find(item => item.operation === $('#managed-api-operation').value);
+    }
+
+    function updateManagedOperation() {
+        const endpoint = currentManagedOperation();
+        const scoped = endpoint?.scope_mode === 'rows';
+        for (const field of $('#managed-api-grant-form').querySelectorAll('[data-managed-scope]')) {
+            field.classList.toggle('hidden', !scoped);
+        }
+        $('#managed-api-endpoint').textContent = endpoint
+            ? 'GET ' + endpoint.path
+            : '所选微应用尚未登记只读接口';
+        $('#btn-save-managed-grant').disabled = !endpoint;
+    }
+
+    function updateManagedApp(preferredOperation) {
+        const select = $('#managed-api-operation');
+        const app = managedApps.find(item => item.app_id === $('#managed-api-app').value);
+        const operations = app?.operations || [];
+        select.innerHTML = '<option value="">选择接口</option>' + operations.map(op =>
+            '<option value="' + escapeHtml(op.operation) + '">' + escapeHtml(op.label) + '</option>').join('');
+        select.value = typeof preferredOperation === 'string' ? preferredOperation : '';
+        select.disabled = operations.length === 0;
+        updateManagedOperation();
+    }
 
     function renderManagedApis(data) {
-        const endpoint = data.endpoint;
-        $('#managed-api-endpoint').textContent = endpoint.available
-            ? 'GET ' + endpoint.path : '请先安装支持接口管理的 MySQL 阅读器';
-        $('#btn-save-managed-grant').disabled = !endpoint.available;
+        const appSelect = $('#managed-api-app');
+        const priorApp = appSelect.value;
+        const priorOperation = $('#managed-api-operation').value;
+        managedApps = data.apps || [];
+        appSelect.innerHTML = '<option value="">选择微应用</option>' + managedApps.map(app =>
+            '<option value="' + escapeHtml(app.app_id) + '">' + escapeHtml(app.name)
+            + ' (' + escapeHtml(app.app_id) + ')</option>').join('');
+        appSelect.value = priorApp;
+        updateManagedApp(priorOperation);
         $('#managed-api-grants').innerHTML = data.grants.map(grant => {
-            const values = [grant.username + ' (#' + grant.user_id + ')', grant.scope.table, grant.scope.columns.join('、'),
-                grant.scope.filters.map(rule => rule.column + '=' + rule.value).join('、') || '无',
-                grant.expires_at ? formatHealthTime(grant.expires_at) : '长期'];
+            const scope = grant.scope.table
+                ? grant.scope.table + ' · ' + grant.scope.columns.join('、')
+                    + (grant.scope.filters.length ? ' · ' + grant.scope.filters.map(rule => rule.column + '=' + rule.value).join('、') : '')
+                : '接口固定范围';
+            const values = [grant.username + ' (#' + grant.user_id + ')', grant.app_id + ' / ' + grant.operation,
+                scope, grant.expires_at ? formatHealthTime(grant.expires_at) : '长期'];
             return '<tr>' + values.map(value => '<td>' + escapeHtml(value) + '</td>').join('')
                 + '<td><button type="button" class="btn btn-sm" data-action="revoke-managed-api" data-uid="'
-                + escapeHtml(grant.user_id) + '">撤销</button></td></tr>';
-        }).join('') || '<tr><td colspan="6">暂无授权</td></tr>';
+                + escapeHtml(grant.user_id) + '" data-appid="' + escapeHtml(grant.app_id)
+                + '" data-operation="' + escapeHtml(grant.operation) + '">撤销</button></td></tr>';
+        }).join('') || '<tr><td colspan="5">暂无授权</td></tr>';
         const actions = {grant:'授权', revoke:'撤销', invoke:'调用'};
         const results = {success:'成功', failure:'失败', denied:'拒绝'};
         $('#managed-api-audit').innerHTML = data.audit.map(entry => '<tr>' + [
@@ -2713,12 +2752,14 @@ function formatTime(iso) {
         if (state.user?.role !== 'admin' || state.currentPage !== 'admin-managed-apis') return;
         const isCurrent = currentView();
         const save = $('#btn-save-managed-grant');
-        if (save.disabled) return;
+        const endpoint = currentManagedOperation();
+        if (save.disabled || !endpoint) return;
+        const scoped = endpoint.scope_mode === 'rows';
         const fields = event.currentTarget.elements;
         const value = key => fields.namedItem(key).value.trim();
         const lines = key => value(key).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
         const filters = [];
-        for (const line of lines('filters')) {
+        for (const line of scoped ? lines('filters') : []) {
             const index = line.indexOf('=');
             if (index <= 0) {
                 $('#managed-api-status').textContent = '行过滤格式为 字段=值';
@@ -2728,8 +2769,8 @@ function formatTime(iso) {
         }
         save.disabled = true;
         try {
-            await api('PUT', managedGrantPath + encodeURIComponent(value('user_id')), {
-                scope:{table:value('table'), columns:lines('columns'), filters},
+            await api('PUT', managedGrantPath(value('app_id'), value('operation'), value('user_id')), {
+                scope:scoped ? {table:value('table'), columns:lines('columns'), filters} : {},
                 valid_days:value('valid_days') ? Number(value('valid_days')) : null,
             });
             if (isCurrent()) await loadManagedApis('授权已保存');
@@ -2747,7 +2788,7 @@ function formatTime(iso) {
         const isCurrent = currentView();
         button.disabled = true;
         try {
-            await api('DELETE', managedGrantPath + encodeURIComponent(button.dataset.uid));
+            await api('DELETE', managedGrantPath(button.dataset.appid, button.dataset.operation, button.dataset.uid));
             if (isCurrent()) await loadManagedApis('授权已撤销');
         } catch (error) {
             if (isCurrent()) {
@@ -3068,6 +3109,8 @@ function formatTime(iso) {
         catch(err){if(adminSessionRequestCurrent(version,token,userId)&&actorId===state.user?.id)document.getElementById('admin-session-status').textContent='操作失败：'+err.message;}finally{if(token===state.token)this.disabled=false;}
     });
     document.getElementById('admin-session-dialog').addEventListener('cancel', event => { event.preventDefault(); closeAdminSessionDialog(); });
+    document.getElementById('managed-api-app').addEventListener('change', () => updateManagedApp());
+    document.getElementById('managed-api-operation').addEventListener('change', updateManagedOperation);
     document.getElementById('managed-api-grant-form').addEventListener('submit', saveManagedGrant);
     document.getElementById('security-policy-form').addEventListener('submit', saveSecurityPolicy);
     document.getElementById('btn-security-policy-reload').addEventListener('click', loadSecurityPolicy);

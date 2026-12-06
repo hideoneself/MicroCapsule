@@ -39,6 +39,8 @@ class QueryLease:
     scope: dict
     page: int
     size: int
+    app_id: str = MYSQL_APP
+    operation: str = MYSQL_ROWS
 
 
 class LeaseStore:
@@ -57,10 +59,17 @@ class LeaseStore:
             self._entries[token] = now + 15, lease
         return token
 
-    def redeem(self, token):
+    def redeem(self, token, app_id=MYSQL_APP, operation=MYSQL_ROWS):
         with self._lock:
-            item = self._entries.pop(token, None)
-            return item[1] if item and item[0] > self._clock() else None
+            item = self._entries.get(token)
+            if not item or item[0] <= self._clock():
+                self._entries.pop(token, None)
+                return None
+            lease = item[1]
+            if (lease.app_id, lease.operation) != (app_id, operation):
+                return None
+            self._entries.pop(token)
+            return lease
 
     def discard(self, token):
         with self._lock:
@@ -68,3 +77,56 @@ class LeaseStore:
 
 
 leases = LeaseStore()
+
+
+@dataclass(frozen=True)
+class ManagedOperation:
+    app_id: str
+    operation: str
+    label: str
+    adapter_path: str
+    scope_mode: str
+    grant_key: str
+
+
+def registered_operations(app, apps_dir):
+    """Accept only app-declared, version-bound operations using the lease protocol."""
+    import hashlib
+    import json
+    import os
+    import stat
+    from pathlib import Path
+
+    if app.runtime_type != "python":
+        return []
+    if app.app_id == MYSQL_APP and app.version == MYSQL_READER_VERSION:
+        return [ManagedOperation(app.app_id, MYSQL_ROWS, "分页读取 MySQL 数据", MYSQL_ADAPTER_PATH, "rows", MYSQL_ROWS)]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", app.app_id):
+        return []
+    root = Path(apps_dir) / app.app_id
+    if root.is_symlink() or not root.is_dir():
+        return []
+    try:
+        fd = os.open(root / "managed_apis.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as source:
+            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                return []
+            raw = source.read(16385)
+        data = json.loads(raw) if len(raw) <= 16384 else None
+    except (OSError, ValueError):
+        return []
+    if (not isinstance(data, dict) or data.get("version") != app.version
+            or not isinstance(data.get("operations"), list) or len(data["operations"]) > 20):
+        return []
+    operations = {}
+    for item in data["operations"]:
+        if not isinstance(item, dict) or set(item) != {"id", "label"}:
+            return []
+        key, label = item["id"], item["label"]
+        if (not isinstance(key, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,31}", key)
+                or not isinstance(label, str) or not 1 <= len(label.strip()) <= 80 or key in operations):
+            return []
+        digest = hashlib.sha256(raw).hexdigest()[:24]
+        operations[key] = ManagedOperation(app.app_id, key, label.strip(),
+            "/__microcapsule_api__/v1/" + key, "fixed", key + "@" + digest)
+    return list(operations.values())

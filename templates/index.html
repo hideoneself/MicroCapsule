@@ -333,14 +333,16 @@
                     <p class="page-desc">给指定用户授权微应用的只读接口</p>
                 </div>
                 <section class="admin-section">
-                    <h2>MySQL 阅读器 · 分页查询</h2>
+                    <h2>新增或更新授权</h2>
                     <p id="managed-api-endpoint" class="page-desc"></p>
                     <form id="managed-api-grant-form" class="security-policy-grid">
+                        <label>微应用<select id="managed-api-app" name="app_id" required></select></label>
+                        <label>接口<select id="managed-api-operation" name="operation" required></select></label>
                         <label>用户 ID<input name="user_id" type="number" min="1" required></label>
-                        <label>数据表<input name="table" maxlength="64" required></label>
+                        <label data-managed-scope>数据表<input name="table" maxlength="64"></label>
                         <label>有效天数（留空为长期）<input name="valid_days" type="number" min="1" max="365"></label>
-                        <label>允许读取的字段（每行一个）<textarea name="columns" rows="4" required></textarea></label>
-                        <label>行过滤（可选，每行一个）<textarea name="filters" rows="4" placeholder="department=销售部"></textarea></label>
+                        <label data-managed-scope>允许读取的字段（每行一个）<textarea name="columns" rows="4"></textarea></label>
+                        <label data-managed-scope>行过滤（可选，每行一个）<textarea name="filters" rows="4" placeholder="department=销售部"></textarea></label>
                         <div class="security-policy-actions">
                             <button class="btn btn-primary" id="btn-save-managed-grant" type="submit" disabled>保存或更新授权</button>
                         </div>
@@ -350,7 +352,7 @@
                 <section class="admin-section">
                     <h2>现有授权</h2>
                     <div class="table-container">
-                        <table class="data-table"><thead><tr><th>用户</th><th>表</th><th>字段</th><th>行过滤</th><th>到期时间</th><th>操作</th></tr></thead><tbody id="managed-api-grants"></tbody></table>
+                        <table class="data-table"><thead><tr><th>用户</th><th>微应用 / 接口</th><th>数据范围</th><th>到期时间</th><th>操作</th></tr></thead><tbody id="managed-api-grants"></tbody></table>
                     </div>
                 </section>
                 <section class="admin-section">
