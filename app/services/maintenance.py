@@ -12,6 +12,7 @@ from app.models.auth_session import AuthSession
 from app.services.operations import directory_bytes, serialized_app
 from app.services.app_presentation import public_runtime_error
 from app.services.app_audit import audit_app
+from app.services.app_health_monitor import HEALTH_EVENTS, app_health_monitor, probe_health
 from app.services.login_security import SecurityPolicy, prune_login_security
 
 _stop = threading.Event()
@@ -105,6 +106,13 @@ def maintain_app(row, db):
         row.restart_count = row.restart_limit
         db.commit()
         return
+    if (not settings.docker_enabled and row.status == 'running'
+            and app_health_monitor.configured(row) and row.port):
+        def save_event(event):
+            db.add(AppLog(app_id=row.app_id, log_type='system', message=HEALTH_EVENTS[event]))
+            db.commit()
+
+        app_health_monitor.record(row, probe_health(row.port, row.health_path), save_event)
     if row.status == 'error' and row.execution_mode == 'service' and row.restart_count < row.restart_limit:
         row.restart_count += 1
         db.commit()
@@ -119,7 +127,9 @@ def maintain_app(row, db):
 
 def poll():
     with SessionLocal() as db:
-        for row in db.query(MicroApp).filter(MicroApp.runtime_type == 'python').all():
+        rows = db.query(MicroApp).filter(MicroApp.runtime_type == 'python').all()
+        app_health_monitor.retain({row.app_id for row in rows if row.status == 'running'})
+        for row in rows:
             if _stop.is_set():
                 return
             maintain_app(row, db)

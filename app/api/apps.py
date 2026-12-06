@@ -34,6 +34,7 @@ from app.services.scanner import scan_directory
 from app.api.common import clamp_page
 from app.services.app_audit import audit_actor
 from app.services.app_resources import sample_visible_resources
+from app.services.app_health_monitor import app_health_monitor
 from app.services.app_presentation import (
     audit_app, describe_app, runtime_view, public_runtime_error, runtime_error_status,
 )
@@ -63,6 +64,7 @@ class AppInfoResponse(BaseModel):
     container_port: int | None = None
     network_mode: str | None = None
     health_path: str | None = None
+    health_monitor: dict[str, str] | None = None
     restart_limit: int | None = None
     restart_count: int | None = None
     max_disk_mb: int | None = None
@@ -136,6 +138,8 @@ def _describe_app(db: Session, user: User, app: MicroApp, manager_ids: set[str] 
                 _rollback_safely(db)
                 unavailable = True
         result = describe_app(app, managed, administer, state=state, unavailable=unavailable)
+        if live and managed and not settings.docker_enabled:
+            result["health_monitor"] = app_health_monitor.status(app)
         outcome = 'failure' if unavailable else 'success'
         return result
     finally:

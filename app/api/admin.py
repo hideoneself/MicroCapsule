@@ -20,6 +20,7 @@ from app.models.user import User
 from app.models.app import MicroApp, AppAccessGrant, AppLaunchTicket
 from app.services.app_access import explicit_permission, lock_permission_apps
 from app.services.app_audit import audit_permission
+from app.services.app_health_monitor import HEALTH_EVENTS, app_health_monitor
 from app.services.login_access import EMPTY_LOGIN_ACCESS_RULES, LoginAccessRules, MAX_RULES_PER_LIST
 from app.services.auth import (
     get_current_user,
@@ -766,6 +767,19 @@ def get_system_stats(
     except Exception:
         pass
 
+    health_events = db.query(AppLog).filter(
+        AppLog.log_type == "system", AppLog.message.in_(tuple(HEALTH_EVENTS.values()))
+    ).order_by(AppLog.id.desc()).limit(15).all()
+    unhealthy_apps = []
+    if not settings.docker_enabled:
+        monitored = db.query(MicroApp).filter(
+            MicroApp.status == "running", MicroApp.runtime_type == "python", MicroApp.health_path != "",
+        ).all()
+        for microapp in monitored:
+            health = app_health_monitor.status(microapp)
+            if health and health["state"] == "unhealthy":
+                unhealthy_apps.append({"app_id": microapp.app_id, "name": microapp.name})
+
     # 启动时间点
     started_at = ""
     try:
@@ -785,6 +799,8 @@ def get_system_stats(
         "uptime": uptime_str,
         "started_at": started_at,
         "recent_audit": recent_audit,
+        "unhealthy_apps": unhealthy_apps,
+        "health_events": [event.to_dict() for event in health_events],
     }
 
 

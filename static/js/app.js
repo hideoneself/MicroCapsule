@@ -656,7 +656,7 @@
         DOM.adminUsersTable.textContent = '';
         _logDataCache = null;
         for (const id of ['platform-log-output','log-file-info','platform-log-select','memory-stats-content',
-                          'adm-recent-audit']) document.getElementById(id).textContent = '';
+                          'adm-recent-audit','adm-health-summary','adm-health-events']) document.getElementById(id).textContent = '';
         document.getElementById('platform-log-select').onchange = null;
         document.getElementById('platform-log-history').checked = false;
     }
@@ -1018,6 +1018,16 @@
             document.getElementById("adm-started").textContent = res.started_at ? "启动于 " + res.started_at : "启动时间暂不可用";
             document.getElementById("adm-updated").textContent = "更新于 " + new Date().toLocaleTimeString("zh-CN", { hour12: false });
 
+            const unhealthy = res.unhealthy_apps || [];
+            const events = res.health_events || [];
+            document.getElementById("adm-health-summary").textContent =
+                unhealthy.length ? unhealthy.length + " 个应用异常" : "当前无健康告警";
+            const currentAlerts = unhealthy.map(app => "当前异常 · " + app.name + " (" + app.app_id + ")");
+            const recentEvents = events.map(event =>
+                formatHealthTime(event.created_at) + " · " + event.app_id + " · " + event.message);
+            document.getElementById("adm-health-events").textContent =
+                [...currentAlerts, ...recentEvents].join("\n") || "暂无健康告警记录";
+
             // 最近审计日志
             var auditEl = document.getElementById("adm-recent-audit");
             if (auditEl && res.recent_audit && res.recent_audit.length > 0) {
@@ -1145,18 +1155,31 @@
     // ============================================================
     //  应用详情
     // ============================================================
+    function formatHealthTime(value) {
+        const date = new Date(value || '');
+        return Number.isFinite(date.getTime()) ? date.toLocaleString("zh-CN", { hour12: false }) : "—";
+    }
+
     function runtimeRailHtml(app) {
         if (app.can_manage !== true) return "";
         const backends = {docker: "Docker", podman: "Podman", native: "Python"};
         const backend = backends[app.runtime_backend] || "运行环境";
         const healthLabels = {healthy: "健康", unhealthy: "不健康", unknown: "未报告健康检查",
             stopped: "已停止", unavailable: "暂不可用", not_applicable: "本机进程"};
-        const health = Object.hasOwn(healthLabels, app.container_health) ? app.container_health : "unknown";
+        const monitor = app.health_monitor;
+        const monitorLabels = { healthy: "健康", unhealthy: "检查失败", checking: "发现失败，继续观察",
+            paused: "巡检已暂停", pending: "等待首次巡检" };
+        const monitored = monitor && Object.hasOwn(monitorLabels, monitor.state);
+        const health = monitored ? monitor.state
+            : Object.hasOwn(healthLabels, app.container_health) ? app.container_health : "unknown";
+        const label = monitored ? monitorLabels[health] : healthLabels[health];
+        const lastCheck = monitored && monitor.checked_at
+            ? '<span class="runtime-identity">最近巡检 ' + escapeHtml(formatHealthTime(monitor.checked_at)) + '</span>' : "";
         const identity = /^[a-f0-9]{12}$/.test(app.runtime_id_summary || "") ? app.runtime_id_summary : "";
         const identityHtml = app.runtime_backend === "native" ? "" :
             `<span class="runtime-identity"><span>容器 ID 摘要</span><code>${identity || "尚未分配"}</code></span>`;
         return `<span class="runtime-backend">${backend}</span>` +
-            `<span class="runtime-health" data-health="${health}"><i class="runtime-dot" aria-hidden="true"></i>${healthLabels[health]}</span>` + identityHtml;
+            `<span class="runtime-health" data-health="${health}"><i class="runtime-dot" aria-hidden="true"></i>${label}</span>` + lastCheck + identityHtml;
     }
 
     async function loadDetail(appId) {
