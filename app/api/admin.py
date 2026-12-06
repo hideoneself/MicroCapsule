@@ -12,14 +12,15 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.config import persist_login_access_rules, persist_security_policy, security_policy_values, settings
-from app.services.log_presentation import public_log_text, public_log_line
+from app.config import persist_login_access_rules, persist_registration_setting, persist_security_policy, security_policy_values, settings
+from app.services.log_presentation import admin_audit_line, admin_audit_text, public_log_text
 from app.services.system_cpu import system_cpu
 import os, glob, stat
 from app.models.user import User
 from app.models.app import MicroApp, AppAccessGrant, AppLaunchTicket
 from app.services.app_access import explicit_permission, lock_permission_apps
 from app.services.app_audit import audit_permission
+from app.services.app_health_monitor import HEALTH_EVENTS, app_health_monitor
 from app.services.login_access import EMPTY_LOGIN_ACCESS_RULES, LoginAccessRules, MAX_RULES_PER_LIST
 from app.services.auth import (
     get_current_user,
@@ -199,6 +200,34 @@ def update_security_policy(
         "actor=%s action=security_policy_update result=success", user.id
     )
     return result
+
+
+class RegistrationSetting(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    enabled: bool
+
+
+@router.get("/registration", response_model=RegistrationSetting)
+def get_registration_setting(
+    _user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    return RegistrationSetting(enabled=settings.registration_enabled)
+
+
+@router.put("/registration", response_model=RegistrationSetting)
+def update_registration_setting(
+    req: RegistrationSetting,
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    try:
+        persist_registration_setting(req.enabled, settings)
+    except (OSError, RuntimeError):
+        audit_logger.warning("actor=%s action=registration_setting result=failure", user.id)
+        raise HTTPException(500, "注册设置保存失败") from None
+    audit_logger.info("actor=%s action=registration_setting enabled=%s result=success", user.id, req.enabled)
+    return req
 
 
 @router.get("/login-access")
@@ -762,9 +791,22 @@ def get_system_stats(
         if os.path.exists(audit_path):
             with open(audit_path, "r", encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
-                recent_audit = [public_log_line(line.strip()) for line in lines[-5:]]
+                recent_audit = [admin_audit_line(line.strip()) for line in lines[-5:]]
     except Exception:
         pass
+
+    health_events = db.query(AppLog).filter(
+        AppLog.log_type == "system", AppLog.message.in_(tuple(HEALTH_EVENTS.values()))
+    ).order_by(AppLog.id.desc()).limit(15).all()
+    unhealthy_apps = []
+    if not settings.docker_enabled:
+        monitored = db.query(MicroApp).filter(
+            MicroApp.status == "running", MicroApp.runtime_type == "python", MicroApp.health_path != "",
+        ).all()
+        for microapp in monitored:
+            health = app_health_monitor.status(microapp)
+            if health and health["state"] == "unhealthy":
+                unhealthy_apps.append({"app_id": microapp.app_id, "name": microapp.name})
 
     # 启动时间点
     started_at = ""
@@ -785,6 +827,8 @@ def get_system_stats(
         "uptime": uptime_str,
         "started_at": started_at,
         "recent_audit": recent_audit,
+        "unhealthy_apps": unhealthy_apps,
+        "health_events": [event.to_dict() for event in health_events],
     }
 
 
@@ -854,7 +898,7 @@ def get_audit_logs(
     audit_key = f"audit.{today_str()}.log"
     from app.log_utils import dated_log_summary
     result = dated_log_summary(settings.logs_dir, 'audit', lines, include_history)
-    result['content'] = public_log_text(result['content'])
+    result['content'] = admin_audit_text(result['content'])
 
     # 列出所有历史审计日志文件
     import glob

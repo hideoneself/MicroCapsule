@@ -276,9 +276,34 @@
     // ============================================================
     //  认证
     // ============================================================
+    function applyRegistrationVisibility(enabled) {
+        const tab = $('#auth-register-tab');
+        tab.hidden = !enabled;
+        DOM.registerForm.hidden = !enabled;
+        if (!enabled) {
+            tab.classList.remove('active');
+            DOM.registerForm.classList.remove('active');
+            $('#auth-login-tab').classList.add('active');
+            DOM.loginForm.classList.add('active');
+        }
+    }
+
+    let registrationVisibilityVersion = 0;
+
+    async function refreshRegistrationVisibility() {
+        const version = ++registrationVisibilityVersion;
+        try {
+            const {enabled} = await api('GET', '/auth/registration', null, undefined, null);
+            if (version === registrationVisibilityVersion && typeof enabled === 'boolean') {
+                applyRegistrationVisibility(enabled);
+            }
+        } catch { /* The server-rendered setting remains valid if the request fails. */ }
+    }
+
     function showLogin() {
         clearCredentialForms();
         DOM.loginModal.classList.remove("hidden");
+        refreshRegistrationVisibility();
     }
 
     function hideLogin() {
@@ -489,6 +514,7 @@
 
     async function handleRegister(e) {
         e.preventDefault();
+        if (DOM.registerForm.hidden) return;
         const username = $("#reg-username").value.trim();
         const password = $("#reg-password").value;
         const display = $("#reg-display").value.trim();
@@ -656,7 +682,9 @@
         DOM.adminUsersTable.textContent = '';
         _logDataCache = null;
         for (const id of ['platform-log-output','log-file-info','platform-log-select','memory-stats-content',
-                          'adm-recent-audit']) document.getElementById(id).textContent = '';
+                          'adm-recent-audit','adm-health-summary','adm-health-events',
+                          'managed-api-endpoint','managed-api-grants','managed-api-audit','managed-api-status']) document.getElementById(id).textContent = '';
+        document.getElementById('managed-api-grant-form')?.reset?.();
         document.getElementById('platform-log-select').onchange = null;
         document.getElementById('platform-log-history').checked = false;
     }
@@ -731,8 +759,12 @@
             case "admin-users":
                 loadAdminUsers();
                 break;
+            case "admin-managed-apis":
+                loadManagedApis();
+                break;
             case "admin-security":
                 loadSecurityPolicy();
+                loadRegistrationSetting();
                 loadLoginAccess();
                 break;
             case "tasks":
@@ -1018,6 +1050,16 @@
             document.getElementById("adm-started").textContent = res.started_at ? "启动于 " + res.started_at : "启动时间暂不可用";
             document.getElementById("adm-updated").textContent = "更新于 " + new Date().toLocaleTimeString("zh-CN", { hour12: false });
 
+            const unhealthy = res.unhealthy_apps || [];
+            const events = res.health_events || [];
+            document.getElementById("adm-health-summary").textContent =
+                unhealthy.length ? unhealthy.length + " 个应用异常" : "当前无健康告警";
+            const currentAlerts = unhealthy.map(app => "当前异常 · " + app.name + " (" + app.app_id + ")");
+            const recentEvents = events.map(event =>
+                formatHealthTime(event.created_at) + " · " + event.app_id + " · " + event.message);
+            document.getElementById("adm-health-events").textContent =
+                [...currentAlerts, ...recentEvents].join("\n") || "暂无健康告警记录";
+
             // 最近审计日志
             var auditEl = document.getElementById("adm-recent-audit");
             if (auditEl && res.recent_audit && res.recent_audit.length > 0) {
@@ -1145,18 +1187,31 @@
     // ============================================================
     //  应用详情
     // ============================================================
+    function formatHealthTime(value) {
+        const date = new Date(value || '');
+        return Number.isFinite(date.getTime()) ? date.toLocaleString("zh-CN", { hour12: false }) : "—";
+    }
+
     function runtimeRailHtml(app) {
         if (app.can_manage !== true) return "";
         const backends = {docker: "Docker", podman: "Podman", native: "Python"};
         const backend = backends[app.runtime_backend] || "运行环境";
         const healthLabels = {healthy: "健康", unhealthy: "不健康", unknown: "未报告健康检查",
             stopped: "已停止", unavailable: "暂不可用", not_applicable: "本机进程"};
-        const health = Object.hasOwn(healthLabels, app.container_health) ? app.container_health : "unknown";
+        const monitor = app.health_monitor;
+        const monitorLabels = { healthy: "健康", unhealthy: "检查失败", checking: "发现失败，继续观察",
+            paused: "巡检已暂停", pending: "等待首次巡检" };
+        const monitored = monitor && Object.hasOwn(monitorLabels, monitor.state);
+        const health = monitored ? monitor.state
+            : Object.hasOwn(healthLabels, app.container_health) ? app.container_health : "unknown";
+        const label = monitored ? monitorLabels[health] : healthLabels[health];
+        const lastCheck = monitored && monitor.checked_at
+            ? '<span class="runtime-identity">最近巡检 ' + escapeHtml(formatHealthTime(monitor.checked_at)) + '</span>' : "";
         const identity = /^[a-f0-9]{12}$/.test(app.runtime_id_summary || "") ? app.runtime_id_summary : "";
         const identityHtml = app.runtime_backend === "native" ? "" :
             `<span class="runtime-identity"><span>容器 ID 摘要</span><code>${identity || "尚未分配"}</code></span>`;
         return `<span class="runtime-backend">${backend}</span>` +
-            `<span class="runtime-health" data-health="${health}"><i class="runtime-dot" aria-hidden="true"></i>${healthLabels[health]}</span>` + identityHtml;
+            `<span class="runtime-health" data-health="${health}"><i class="runtime-dot" aria-hidden="true"></i>${label}</span>` + lastCheck + identityHtml;
     }
 
     async function loadDetail(appId) {
@@ -2591,6 +2646,38 @@ function formatTime(iso) {
         catch(err){if(version===policyRequestVersion&&token===state.token&&err.name!=='AbortError')status.textContent='保存失败：'+err.message;}finally{if(version===policyRequestVersion)button.disabled=false;}
     }
 
+    async function loadRegistrationSetting() {
+        await changeRegistrationSetting(false);
+    }
+
+    async function changeRegistrationSetting(saving) {
+        if (state.user?.role !== 'admin' || state.currentPage !== 'admin-security') return;
+        const isCurrent = currentView();
+        const control = $('#registration-setting');
+        const status = $('#registration-setting-status');
+        if (saving && control.disabled) return;
+        const desired = control.checked;
+        control.disabled = true;
+        status.textContent = saving ? '正在保存…' : '正在加载…';
+        let loaded = false;
+        try {
+            const {enabled} = await api(saving ? 'PUT' : 'GET', '/admin/registration',
+                saving ? {enabled: desired} : null);
+            if (!isCurrent()) return;
+            control.checked = enabled;
+            registrationVisibilityVersion++;
+            applyRegistrationVisibility(enabled);
+            loaded = true;
+            status.textContent = enabled ? '访客可以自行注册' : '访客注册已关闭';
+        } catch (error) {
+            if (!isCurrent()) return;
+            if (saving) control.checked = !desired;
+            status.textContent = '设置失败：' + error.message;
+        } finally {
+            if (isCurrent()) control.disabled = !(loaded || saving);
+        }
+    }
+
     const LOGIN_ACCESS_FIELDS = ['ip_blacklist', 'ip_whitelist', 'account_blacklist', 'account_whitelist'];
 
     async function editLoginAccess(event) {
@@ -2641,6 +2728,134 @@ function formatTime(iso) {
         return editLoginAccess();
     }
     // End session management
+
+    let managedApps = [];
+    const managedGrantPath = (appId, operation, userId) => '/admin/managed-apis/'
+        + [appId, operation, 'grants', userId].map(encodeURIComponent).join('/');
+
+    function currentManagedOperation() {
+        const app = managedApps.find(item => item.app_id === $('#managed-api-app').value);
+        return app?.operations.find(item => item.operation === $('#managed-api-operation').value);
+    }
+
+    function updateManagedOperation() {
+        const endpoint = currentManagedOperation();
+        const scoped = endpoint?.scope_mode === 'rows';
+        for (const field of $('#managed-api-grant-form').querySelectorAll('[data-managed-scope]')) {
+            field.classList.toggle('hidden', !scoped);
+        }
+        $('#managed-api-endpoint').textContent = endpoint
+            ? 'GET ' + endpoint.path
+            : '所选微应用尚未登记只读接口';
+        $('#btn-save-managed-grant').disabled = !endpoint;
+    }
+
+    function updateManagedApp(preferredOperation) {
+        const select = $('#managed-api-operation');
+        const app = managedApps.find(item => item.app_id === $('#managed-api-app').value);
+        const operations = app?.operations || [];
+        select.innerHTML = '<option value="">选择接口</option>' + operations.map(op =>
+            '<option value="' + escapeHtml(op.operation) + '">' + escapeHtml(op.label) + '</option>').join('');
+        select.value = typeof preferredOperation === 'string' ? preferredOperation : '';
+        select.disabled = operations.length === 0;
+        updateManagedOperation();
+    }
+
+    function renderManagedApis(data) {
+        const appSelect = $('#managed-api-app');
+        const priorApp = appSelect.value;
+        const priorOperation = $('#managed-api-operation').value;
+        managedApps = data.apps || [];
+        appSelect.innerHTML = '<option value="">选择微应用</option>' + managedApps.map(app =>
+            '<option value="' + escapeHtml(app.app_id) + '">' + escapeHtml(app.name)
+            + ' (' + escapeHtml(app.app_id) + ')</option>').join('');
+        appSelect.value = priorApp;
+        updateManagedApp(priorOperation);
+        $('#managed-api-grants').innerHTML = data.grants.map(grant => {
+            const scope = grant.scope.table
+                ? grant.scope.table + ' · ' + grant.scope.columns.join('、')
+                    + (grant.scope.filters.length ? ' · ' + grant.scope.filters.map(rule => rule.column + '=' + rule.value).join('、') : '')
+                : '接口固定范围';
+            const values = [grant.username + ' (#' + grant.user_id + ')', grant.app_id + ' / ' + grant.operation,
+                scope, grant.expires_at ? formatHealthTime(grant.expires_at) : '长期'];
+            return '<tr>' + values.map(value => '<td>' + escapeHtml(value) + '</td>').join('')
+                + '<td><button type="button" class="btn btn-sm" data-action="revoke-managed-api" data-uid="'
+                + escapeHtml(grant.user_id) + '" data-appid="' + escapeHtml(grant.app_id)
+                + '" data-operation="' + escapeHtml(grant.operation) + '">撤销</button></td></tr>';
+        }).join('') || '<tr><td colspan="5">暂无授权</td></tr>';
+        const actions = {grant:'授权', revoke:'撤销', invoke:'调用'};
+        const results = {success:'成功', failure:'失败', denied:'拒绝'};
+        $('#managed-api-audit').innerHTML = data.audit.map(entry => '<tr>' + [
+            formatHealthTime(entry.created_at), entry.target_user_id ? entry.user_id + ' → ' + entry.target_user_id : entry.user_id, entry.app_id + ' / ' + entry.operation,
+            actions[entry.action] || entry.action, results[entry.result] || entry.result,
+        ].map(value => '<td>' + escapeHtml(value) + '</td>').join('') + '</tr>').join('')
+            || '<tr><td colspan="5">暂无接口审计记录</td></tr>';
+    }
+
+    async function loadManagedApis(message = '') {
+        if (state.user?.role !== 'admin' || state.currentPage !== 'admin-managed-apis') return;
+        const isCurrent = currentView();
+        $('#btn-save-managed-grant').disabled = true;
+        try {
+            const data = await api('GET', '/admin/managed-apis');
+            if (!isCurrent()) return;
+            renderManagedApis(data);
+            $('#managed-api-status').textContent = message;
+        } catch (error) {
+            if (isCurrent()) $('#managed-api-status').textContent = error.message;
+        }
+    }
+
+    async function saveManagedGrant(event) {
+        event.preventDefault();
+        if (state.user?.role !== 'admin' || state.currentPage !== 'admin-managed-apis') return;
+        const isCurrent = currentView();
+        const save = $('#btn-save-managed-grant');
+        const endpoint = currentManagedOperation();
+        if (save.disabled || !endpoint) return;
+        const scoped = endpoint.scope_mode === 'rows';
+        const fields = event.currentTarget.elements;
+        const value = key => fields.namedItem(key).value.trim();
+        const lines = key => value(key).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+        const filters = [];
+        for (const line of scoped ? lines('filters') : []) {
+            const index = line.indexOf('=');
+            if (index <= 0) {
+                $('#managed-api-status').textContent = '行过滤格式为 字段=值';
+                return;
+            }
+            filters.push({column: line.slice(0, index).trim(), op:'eq', value:line.slice(index + 1).trim()});
+        }
+        save.disabled = true;
+        try {
+            await api('PUT', managedGrantPath(value('app_id'), value('operation'), value('user_id')), {
+                scope:scoped ? {table:value('table'), columns:lines('columns'), filters} : {},
+                valid_days:value('valid_days') ? Number(value('valid_days')) : null,
+            });
+            if (isCurrent()) await loadManagedApis('授权已保存');
+        } catch (error) {
+            if (isCurrent()) {
+                save.disabled = false;
+                $('#managed-api-status').textContent = error.message;
+            }
+        }
+    }
+
+    async function revokeManagedGrant(button) {
+        if (state.user?.role !== 'admin' || state.currentPage !== 'admin-managed-apis') return;
+        if (!confirm('撤销该用户的接口授权？')) return;
+        const isCurrent = currentView();
+        button.disabled = true;
+        try {
+            await api('DELETE', managedGrantPath(button.dataset.appid, button.dataset.operation, button.dataset.uid));
+            if (isCurrent()) await loadManagedApis('授权已撤销');
+        } catch (error) {
+            if (isCurrent()) {
+                button.disabled = false;
+                $('#managed-api-status').textContent = error.message;
+            }
+        }
+    }
 
     function escapeHtml(str) {
         return String(str ?? '').replace(/[&<>"']/g, char => ({
@@ -2953,6 +3168,10 @@ function formatTime(iso) {
         catch(err){if(adminSessionRequestCurrent(version,token,userId)&&actorId===state.user?.id)document.getElementById('admin-session-status').textContent='操作失败：'+err.message;}finally{if(token===state.token)this.disabled=false;}
     });
     document.getElementById('admin-session-dialog').addEventListener('cancel', event => { event.preventDefault(); closeAdminSessionDialog(); });
+    document.getElementById('managed-api-app').addEventListener('change', () => updateManagedApp());
+    document.getElementById('managed-api-operation').addEventListener('change', updateManagedOperation);
+    document.getElementById('managed-api-grant-form').addEventListener('submit', saveManagedGrant);
+    document.getElementById('registration-setting').addEventListener('change', () => changeRegistrationSetting(true));
     document.getElementById('security-policy-form').addEventListener('submit', saveSecurityPolicy);
     document.getElementById('btn-security-policy-reload').addEventListener('click', loadSecurityPolicy);
     document.getElementById('login-access-form').addEventListener('submit', editLoginAccess);
@@ -2986,6 +3205,9 @@ function formatTime(iso) {
                 break;
             case "detail":
                 navigate("detail", { appId: appId });
+                break;
+            case "revoke-managed-api":
+                revokeManagedGrant(btn);
                 break;
             case "user-permissions":
                 openPermissionEditor(parseInt(btn.dataset.uid, 10));
@@ -3063,6 +3285,7 @@ function formatTime(iso) {
 
     DOM.tabs.forEach((tab) => {
         tab.addEventListener("click", () => {
+            if (tab.hidden) return;
             DOM.tabs.forEach((t) => t.classList.remove("active"));
             tab.classList.add("active");
             const target = tab.dataset.tab;

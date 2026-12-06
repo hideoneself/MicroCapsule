@@ -30,3 +30,31 @@ def public_log_line(line):
 
 def public_log_text(content):
     return '\n'.join(public_log_line(line) for line in content.splitlines())
+
+
+_LOGIN_AUDIT = re.compile(
+    r' AUDIT user=(?P<user>[a-zA-Z0-9_]{3,32}|<invalid>) '
+    r'ip=(?P<ip>[0-9A-Fa-f:.]{2,45}) action=login '
+    r'(?:(?:result=success role=(?:admin|developer|user))|'
+    r'(?:result=failed reason=(?:login_access_rules|ip_rate_limited|account_locked|wrong_credentials)))'
+)
+
+
+def admin_audit_line(line):
+    """Expose bounded login fields only when reading the platform audit file."""
+    from ipaddress import ip_address
+
+    timestamp = _TIMESTAMP.match(line)
+    login = _LOGIN_AUDIT.fullmatch(line[timestamp.end():]) if timestamp else None
+    if login is None:
+        return public_log_line(line)
+    try:
+        ip = str(ip_address(login["ip"]))
+    except ValueError:
+        return public_log_line(line)
+    outcome = "成功" if "result=success" in login[0] else "失败"
+    return f"{timestamp[0]} 登录{outcome} | 账号: {login['user']} | 来源 IP: {ip}"
+
+
+def admin_audit_text(content):
+    return '\n'.join(admin_audit_line(line) for line in content.splitlines())

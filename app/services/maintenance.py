@@ -9,9 +9,11 @@ from app.config import settings
 from app.database import SessionLocal, utcnow
 from app.models.app import MicroApp, AppLog
 from app.models.auth_session import AuthSession
+from app.models.managed_api import ManagedApiAudit
 from app.services.operations import directory_bytes, serialized_app
 from app.services.app_presentation import public_runtime_error
 from app.services.app_audit import audit_app
+from app.services.app_health_monitor import HEALTH_EVENTS, app_health_monitor, probe_health
 from app.services.login_security import SecurityPolicy, prune_login_security
 
 _stop = threading.Event()
@@ -105,21 +107,45 @@ def maintain_app(row, db):
         row.restart_count = row.restart_limit
         db.commit()
         return
-    if row.status == 'error' and row.execution_mode == 'service' and row.restart_count < row.restart_limit:
-        row.restart_count += 1
+    def save_health_event(event):
+        db.add(AppLog(app_id=row.app_id, log_type='system', message=HEALTH_EVENTS[event]))
         db.commit()
-        try:
-            start_app_runtime(row, db)
-            audit_app(0, row.app_id, 'runtime_recover', 'success')
-        except Exception as error:
-            db.rollback()
-            logger.warning('应用恢复失败 code=%s', public_runtime_error(error))
-            audit_app(0, row.app_id, 'runtime_recover', 'failure')
+
+    unhealthy = False
+    if (not settings.docker_enabled and row.status == 'running'
+            and app_health_monitor.configured(row) and row.port):
+        unhealthy = app_health_monitor.record(
+            row, probe_health(row.port, row.health_path), save_health_event,
+        )
+    crashed = row.status == 'error' and row.execution_mode == 'service'
+    if _stop.is_set() or not (unhealthy or crashed) or row.restart_count >= row.restart_limit:
+        return
+
+    # Reserve one attempt durably before touching the process.
+    row.restart_count += 1
+    db.commit()
+    try:
+        if unhealthy:
+            stop_app_runtime(row, db, preserve_for_restart=True, preserve_restart_budget=True)
+        start_app_runtime(row, db)
+    except Exception as error:
+        db.rollback()
+        logger.warning('应用恢复失败 code=%s', public_runtime_error(error))
+        audit_app(0, row.app_id, 'runtime_recover', 'failure')
+        if unhealthy:
+            save_health_event('restart_failure')
+    else:
+        app_health_monitor.follow_restart(row)
+        audit_app(0, row.app_id, 'runtime_recover', 'success')
+        if unhealthy:
+            save_health_event('restart_success')
 
 
 def poll():
     with SessionLocal() as db:
-        for row in db.query(MicroApp).filter(MicroApp.runtime_type == 'python').all():
+        rows = db.query(MicroApp).filter(MicroApp.runtime_type == 'python').all()
+        app_health_monitor.retain({row.app_id for row in rows if row.status in ('running', 'error')})
+        for row in rows:
             if _stop.is_set():
                 return
             maintain_app(row, db)
@@ -128,6 +154,12 @@ def poll():
         ids = [r[0] for r in db.query(AppLog.id).filter(AppLog.created_at < cutoff).limit(1000).all()]
         if ids:
             db.query(AppLog).filter(AppLog.id.in_(ids)).delete(synchronize_session=False)
+            db.commit()
+        audit_ids = db.query(ManagedApiAudit.id).filter(ManagedApiAudit.created_at < cutoff).limit(1000).all()
+        if audit_ids:
+            db.query(ManagedApiAudit).filter(
+                ManagedApiAudit.id.in_([item[0] for item in audit_ids])
+            ).delete(synchronize_session=False)
             db.commit()
         # Authentication cleanup owns its transaction and contains failures so
         # archive/log cleanup below continues even when the database prune fails.

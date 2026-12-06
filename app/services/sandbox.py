@@ -755,16 +755,16 @@ class MicroAppSandbox:
 
         return self._process.pid
 
-    def stop(self) -> None:
+    def stop(self, *, preserve_restart_budget=False) -> None:
         """停止微应用进程，与同应用的新启动和退出清理串行。"""
         docker = self._docker_runtime()
         if docker is not None:
             return docker.stop(self.app)
         from app.services.operations import app_operation_lock
         with app_operation_lock(self.app_id):
-            self._stop_locked()
+            self._stop_locked(preserve_restart_budget=preserve_restart_budget)
 
-    def _stop_locked(self) -> None:
+    def _stop_locked(self, *, preserve_restart_budget=False) -> None:
         if not self._cgroup_path:
             base = cgroup_base()
             if base:
@@ -779,7 +779,7 @@ class MicroAppSandbox:
                 active._close_log_file()
         self._stop_event.set()
         # Cancel any pending maintenance recovery after a manual stop.
-        if hasattr(self.app, 'restart_limit'):
+        if not preserve_restart_budget and hasattr(self.app, 'restart_limit'):
             self.app.restart_count = self.app.restart_limit
         # 停止日志刷写线程
         self._flush_stop.set()

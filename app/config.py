@@ -127,6 +127,13 @@ def persist_login_access_rules(rules: LoginAccessRules, target_settings):
     _persist_security_section("login_access", values, target_settings, {"login_access_rules": rules})
 
 
+def persist_registration_setting(enabled: bool, target_settings):
+    _persist_security_section(
+        "security", {"registration_enabled": str(enabled).lower()},
+        target_settings, {"registration_enabled": enabled},
+    )
+
+
 # Kept in sync with the standalone host recovery tool and shipped ORM models by tests.
 SCHEMA = {
     'users': 'id username password_hash role display_name password_changed password_version created_at updated_at',
@@ -147,6 +154,8 @@ SCHEMA = {
         'started_at finished_at created_at'
     ),
     'app_access_grants': 'app_id user_id can_manage',
+    'managed_api_audit': 'id user_id target_user_id app_id operation action result created_at',
+    'managed_api_grants': 'micro_app_id user_id operation scope_json expires_at',
     'app_launch_tickets': 'digest app_id user_id password_version expires_at',
     'auth_sessions': (
         'session_id user_id created_at expires_at last_seen_at revoked_at revoked_reason '
@@ -158,7 +167,7 @@ SCHEMA = {
     'ip_login_windows': 'client_ip window_started_at attempt_count last_attempt_at',
 }
 SQLITE_USER_VERSION = 0
-ALEMBIC_HEADS = ('012',)
+ALEMBIC_HEADS = ('013',)
 ALEMBIC_OPTIONAL = True
 
 
@@ -386,6 +395,7 @@ class Settings:
             if not lower <= getattr(self, name) <= upper:
                 raise ValueError(f"{name} must be between {lower} and {upper}")
         validate_security_policy_values(security_policy_values(self))
+        self.registration_enabled = self._config.getboolean("security", "registration_enabled", fallback=True)
         self.login_access_rules = LoginAccessRules(**{
             key: json.loads(self._config.get("login_access", key, fallback="[]"))
             for key in LoginAccessRules.__dataclass_fields__

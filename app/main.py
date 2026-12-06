@@ -26,6 +26,7 @@ from app.database import init_db, engine
 from app.api.auth import router as auth_router
 from app.api.apps import router as apps_router
 from app.api.admin import router as admin_router
+from app.api.managed_api import router as managed_api_router
 from app.api.tasks import router as tasks_router
 from app.middleware.error_handler import ErrorHandlerMiddleware, RequestLogMiddleware, SecurityMiddleware
 
@@ -391,6 +392,7 @@ gateway.add_middleware(DeploymentCandidateMiddleware)
 app.include_router(auth_router)
 app.include_router(apps_router)
 app.include_router(admin_router)
+app.include_router(managed_api_router)
 app.include_router(tasks_router)
 
 
@@ -413,6 +415,7 @@ def _render_frontend():
     with open(index_html, encoding="utf-8") as source:
         html = source.read().replace("__ASSET_VERSION__", release.asset_version)
     html = html.replace("__PLATFORM_VERSION__", escape(version_label))
+    html = html.replace("__REGISTER_HIDDEN__", "" if settings.registration_enabled else " hidden")
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 

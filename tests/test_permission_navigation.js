@@ -7,7 +7,7 @@ const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../static/js/app.js'), 'utf8');
 const tick = () => new Promise(setImmediate);
 
-function browser(saved = {}, clock = {now: Date.now()}, tabStorage = {}, navigator = {locks:{request:(_name, operation)=>operation()}}, autoServerLogout = true) {
+function browser(saved = {}, clock = {now: Date.now()}, tabStorage = {}, navigator = {locks:{request:(_name, operation)=>operation()}}, autoServerLogout = true, registrationEnabled = true) {
     const nodes = new Map(), calls = [], timeouts = new Map(), intervals = new Map(), tabs = [], popups = [];
     let timer = 0;
     function element() {
@@ -56,6 +56,10 @@ function browser(saved = {}, clock = {now: Date.now()}, tabStorage = {}, navigat
         setInterval(fn,ms){intervals.set(++timer,{fn,ms});return timer;},clearInterval:id=>intervals.delete(id),
         fetch(url,options){return new Promise((resolve,reject)=>{
             const call = {url, options, reject, reply(body,status=200,headers={}){resolve({ok:status<400,status,headers:{get:key=>headers[key]},json:async()=>body});}};
+            if (url === '/api/auth/registration') {
+                call.reply({enabled: registrationEnabled});
+                return;
+            }
             calls.push(call);
             options.signal?.addEventListener('abort',()=>{ if (!call.ignoreAbort) reject(new Error('aborted')); });
             if (autoServerLogout && url.endsWith('/auth/logout')) call.reply({revoked:true});
@@ -155,9 +159,10 @@ test('user management and security policy load independently', async () => {
     const before = b.calls.length;
     b.window.navigate('admin-security');
     const calls = b.calls.slice(before);
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
     assert.match(calls[0].url, /\/admin\/security-policy$/);
-    assert.match(calls[1].url, /\/admin\/login-access$/);
+    assert.match(calls[1].url, /\/admin\/registration$/);
+    assert.match(calls[2].url, /\/admin\/login-access$/);
 
     b.window.navigate('admin-users');
     assert.equal(calls[0].options.signal.aborted, true);
@@ -1233,4 +1238,18 @@ test('a canceled rotation queued behind a browser storage lock cannot install it
     release();
     await tick();
     assert.equal(saved.token, 'token1');
+});
+
+
+test('open login dialog hides both registration controls when the server disables sign-up', async () => {
+    const b = browser({}, undefined, undefined, undefined, true, false);
+    await tick();
+    assert.equal(b.node('auth-register-tab').hidden, true);
+    assert.equal(b.node('register-form').hidden, true);
+    assert.equal(b.node('login-form').classList.contains('active'), true);
+    const actions = b.calls.length;
+    b.node('reg-username').value = 'disabled_test';
+    b.node('reg-password').value = 'some-password';
+    await b.node('register-form').fire('submit');
+    assert.equal(b.calls.length, actions);
 });

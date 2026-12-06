@@ -145,9 +145,19 @@ def _issue_platform_token(db: Session, user: User, request: Request) -> str:
 
 # ---- 路由 ----
 
+@router.get("/registration")
+def registration_status():
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse({"enabled": settings.registration_enabled}, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/register", response_model=TokenResponse)
 def register(req: RegisterRequest, request: Request, db: Session = Depends(get_db)):
     """注册新用户（开放注册仅允许 user 角色）"""
+    if not settings.registration_enabled:
+        raise HTTPException(status_code=403, detail="平台已关闭开放注册")
+
     ip = get_client_ip(request)
     if not getattr(settings, "login_access_rules", EMPTY_LOGIN_ACCESS_RULES).allows(ip, req.username):
         audit_logger.info("action=register result=failed reason=login_access_rules")
@@ -225,9 +235,6 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
     """用户登录"""
     policy = login_security_policy or SecurityPolicy.from_settings(settings)
     client_ip = get_client_ip(request)
-    if not getattr(settings, "login_access_rules", EMPTY_LOGIN_ACCESS_RULES).allows(client_ip, req.username):
-        audit_logger.info("action=login result=failed reason=login_access_rules")
-        raise HTTPException(status_code=401, detail="用户名或密码错误")
     try:
         ip = normalize_client_ip(client_ip)
     except ValueError:
@@ -237,6 +244,10 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
         username_key = normalize_username(req.username)
     except ValueError:
         username_key = "<invalid>"
+
+    if not getattr(settings, "login_access_rules", EMPTY_LOGIN_ACCESS_RULES).allows(client_ip, req.username):
+        audit_logger.info("user=%s ip=%s action=login result=failed reason=login_access_rules", username_key, ip)
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
 
     decision = check_login_allowed(
         db, req.username, ip, policy

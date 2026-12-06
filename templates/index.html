@@ -44,6 +44,9 @@
                         <a class="nav-item nav-child" data-page="admin-security" href="#">
                             <span class="nav-icon" aria-hidden="true">🔒</span> <span>登录与会话安全</span>
                         </a>
+                        <a class="nav-item nav-child" data-page="admin-managed-apis" href="#">
+                            <span class="nav-icon" aria-hidden="true">⇄</span> <span>接口管理</span>
+                        </a>
                         <a class="nav-item nav-child" data-page="admin-logs" href="#" id="nav-admin-logs">
                             <span class="nav-icon">📋</span> <span>平台日志</span>
                         </a>
@@ -288,6 +291,16 @@
                 <div class="page-header">
                     <h1>登录与会话安全</h1>
                 </div>
+                <section class="security-policy-card" aria-labelledby="registration-title">
+                    <div class="security-policy-heading">
+                        <div>
+                            <h2 id="registration-title">开放注册</h2>
+                            <p class="session-help">关闭后，访客无法自行创建账号。管理员仍可在用户管理中创建账号。</p>
+                        </div>
+                        <label><input type="checkbox" id="registration-setting" role="switch" aria-label="允许访客注册" disabled> 允许访客注册</label>
+                    </div>
+                    <p id="registration-setting-status" class="security-policy-status" role="status"></p>
+                </section>
                 <section class="security-policy-card" aria-labelledby="security-policy-title">
                     <div class="security-policy-heading">
                         <h2 id="security-policy-title">安全策略</h2>
@@ -324,6 +337,42 @@
                 </section>
             </section>
 
+            <section class="page" id="page-admin-managed-apis">
+                <div class="page-header">
+                    <h1>接口管理</h1>
+                    <p class="page-desc">给指定用户授权微应用的只读接口</p>
+                </div>
+                <section class="admin-section">
+                    <h2>新增或更新授权</h2>
+                    <p id="managed-api-endpoint" class="page-desc"></p>
+                    <form id="managed-api-grant-form" class="security-policy-grid">
+                        <label>微应用<select id="managed-api-app" name="app_id" required></select></label>
+                        <label>接口<select id="managed-api-operation" name="operation" required></select></label>
+                        <label>用户 ID<input name="user_id" type="number" min="1" required></label>
+                        <label data-managed-scope>数据表<input name="table" maxlength="64"></label>
+                        <label>有效天数（留空为长期）<input name="valid_days" type="number" min="1" max="365"></label>
+                        <label data-managed-scope>允许读取的字段（每行一个）<textarea name="columns" rows="4"></textarea></label>
+                        <label data-managed-scope>行过滤（可选，每行一个）<textarea name="filters" rows="4" placeholder="department=销售部"></textarea></label>
+                        <div class="security-policy-actions">
+                            <button class="btn btn-primary" id="btn-save-managed-grant" type="submit" disabled>保存或更新授权</button>
+                        </div>
+                    </form>
+                    <p class="security-policy-status" id="managed-api-status" role="status"></p>
+                </section>
+                <section class="admin-section">
+                    <h2>现有授权</h2>
+                    <div class="table-container">
+                        <table class="data-table"><thead><tr><th>用户</th><th>微应用 / 接口</th><th>数据范围</th><th>到期时间</th><th>操作</th></tr></thead><tbody id="managed-api-grants"></tbody></table>
+                    </div>
+                </section>
+                <section class="admin-section">
+                    <h2>最近接口审计</h2>
+                    <div class="table-container">
+                        <table class="data-table"><thead><tr><th>时间</th><th>用户 ID</th><th>接口</th><th>操作</th><th>结果</th></tr></thead><tbody id="managed-api-audit"></tbody></table>
+                    </div>
+                </section>
+            </section>
+
             <section class="page" id="page-tasks">
                 <div class="page-header">
                     <h1>定时任务</h1>
@@ -351,6 +400,10 @@
                 <div class="adm-resources">
                     <article class="adm-panel" id="adm-disk-card"><div class="adm-panel-heading"><h3>磁盘空间</h3><span>存储资源</span></div><div class="adm-resource-value" id="adm-stat-disk">—</div><div class="adm-disk-track"><div id="adm-disk-fill"></div></div><p class="adm-resource-detail" id="adm-disk-detail">等待加载磁盘信息</p></article>
                     <article class="adm-panel" id="adm-uptime-card"><div class="adm-panel-heading"><h3>平台运行时间</h3><span>本次启动</span></div><div class="adm-resource-value adm-uptime" id="adm-stat-uptime">—</div><p class="adm-resource-detail" id="adm-started">等待加载启动信息</p></article>
+                </div>
+                <div class="adm-panel adm-audit">
+                    <div class="adm-panel-heading"><h3>微应用健康告警</h3><span id="adm-health-summary"></span></div>
+                    <pre id="adm-health-events">正在加载…</pre>
                 </div>
                 <div class="adm-panel adm-audit"><div class="adm-panel-heading"><h3>最近审计日志</h3><span>最近操作记录</span></div><pre id="adm-recent-audit"><code>正在加载...</code></pre></div>
             </section>
@@ -447,8 +500,8 @@
                 <div class="modal-header"><h2>登录微舱</h2></div>
                 <div class="modal-body">
                     <div class="form-tabs">
-                        <button class="tab active" data-tab="login">登录</button>
-                        <button class="tab" data-tab="register">注册</button>
+                        <button class="tab active" id="auth-login-tab" data-tab="login">登录</button>
+                        <button class="tab" id="auth-register-tab" data-tab="register"__REGISTER_HIDDEN__>注册</button>
                     </div>
                     <form id="login-form" class="auth-form active">
                         <div class="form-group"><label>用户名</label><input type="text" id="login-username" required /></div>
@@ -456,7 +509,7 @@
                         <button type="submit" class="btn btn-primary btn-full">登录</button>
                         <p class="form-error" id="login-error"></p>
                     </form>
-                    <form id="register-form" class="auth-form">
+                    <form id="register-form" class="auth-form"__REGISTER_HIDDEN__>
                         <div class="form-group"><label>用户名</label><input type="text" id="reg-username" required /></div>
                         <div class="form-group"><label>密码</label><input type="password" id="reg-password" required /></div>
                         <div class="form-group"><label>显示名称</label><input type="text" id="reg-display" /></div>

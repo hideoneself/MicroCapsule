@@ -1,6 +1,6 @@
 # 微舱（MicroCapsule）离线微应用托管平台
 
-当前正式版：[v1.5.4](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.5.4)。默认分支 `main` 已同步该版本的程序源码，源码版本见 [VERSION](VERSION)。
+当前正式版：[v1.6.1](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.6.1)。默认分支 `main` 已同步该版本的程序源码，源码版本见 [VERSION](VERSION)。
 
 面向企业内网隔离环境的微应用自动化托管与调度平台，支持微应用的
 上传、静态扫描、沙箱运行、定时调度、日志审计与平台在线升级。
