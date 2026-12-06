@@ -9,6 +9,8 @@ from time import monotonic
 HEALTH_EVENTS = {
     "failed": "微应用健康检查连续失败",
     "recovered": "微应用健康检查已恢复",
+    "restart_success": "健康检查异常触发自动重启，启动成功",
+    "restart_failure": "健康检查异常触发自动重启，启动失败",
 }
 
 
@@ -73,6 +75,13 @@ class HealthMonitor:
         state = "unhealthy" if alerted else "checking" if failures else "healthy"
         return {"state": state, "checked_at": checked_at}
 
+    def follow_restart(self, app):
+        """Carry a health incident across an automatic process replacement."""
+        with self._lock:
+            sample = self._states.get(app.app_id)
+            if sample and sample[0][0] == app.id and sample[2]:
+                self._states[app.app_id] = self._identity(app), 0, True, sample[3]
+
     def record(self, app, healthy, save_event):
         with self._lock:
             sample = self._sample(app)
@@ -83,8 +92,10 @@ class HealthMonitor:
             elif failures == 3 and not alerted:
                 save_event("failed")
             self._states[app.app_id] = (
-                self._identity(app), failures, failures == 3, datetime.now(timezone.utc).isoformat(),
+                self._identity(app), failures, not healthy and (alerted or failures == 3),
+                datetime.now(timezone.utc).isoformat(),
             )
+            return failures == 3
 
 
 app_health_monitor = HealthMonitor()

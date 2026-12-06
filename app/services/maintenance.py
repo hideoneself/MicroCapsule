@@ -106,29 +106,44 @@ def maintain_app(row, db):
         row.restart_count = row.restart_limit
         db.commit()
         return
+    def save_health_event(event):
+        db.add(AppLog(app_id=row.app_id, log_type='system', message=HEALTH_EVENTS[event]))
+        db.commit()
+
+    unhealthy = False
     if (not settings.docker_enabled and row.status == 'running'
             and app_health_monitor.configured(row) and row.port):
-        def save_event(event):
-            db.add(AppLog(app_id=row.app_id, log_type='system', message=HEALTH_EVENTS[event]))
-            db.commit()
+        unhealthy = app_health_monitor.record(
+            row, probe_health(row.port, row.health_path), save_health_event,
+        )
+    crashed = row.status == 'error' and row.execution_mode == 'service'
+    if _stop.is_set() or not (unhealthy or crashed) or row.restart_count >= row.restart_limit:
+        return
 
-        app_health_monitor.record(row, probe_health(row.port, row.health_path), save_event)
-    if row.status == 'error' and row.execution_mode == 'service' and row.restart_count < row.restart_limit:
-        row.restart_count += 1
-        db.commit()
-        try:
-            start_app_runtime(row, db)
-            audit_app(0, row.app_id, 'runtime_recover', 'success')
-        except Exception as error:
-            db.rollback()
-            logger.warning('应用恢复失败 code=%s', public_runtime_error(error))
-            audit_app(0, row.app_id, 'runtime_recover', 'failure')
+    # Reserve one attempt durably before touching the process.
+    row.restart_count += 1
+    db.commit()
+    try:
+        if unhealthy:
+            stop_app_runtime(row, db, preserve_for_restart=True, preserve_restart_budget=True)
+        start_app_runtime(row, db)
+    except Exception as error:
+        db.rollback()
+        logger.warning('应用恢复失败 code=%s', public_runtime_error(error))
+        audit_app(0, row.app_id, 'runtime_recover', 'failure')
+        if unhealthy:
+            save_health_event('restart_failure')
+    else:
+        app_health_monitor.follow_restart(row)
+        audit_app(0, row.app_id, 'runtime_recover', 'success')
+        if unhealthy:
+            save_health_event('restart_success')
 
 
 def poll():
     with SessionLocal() as db:
         rows = db.query(MicroApp).filter(MicroApp.runtime_type == 'python').all()
-        app_health_monitor.retain({row.app_id for row in rows if row.status == 'running'})
+        app_health_monitor.retain({row.app_id for row in rows if row.status in ('running', 'error')})
         for row in rows:
             if _stop.is_set():
                 return

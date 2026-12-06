@@ -161,7 +161,7 @@ def start_app_runtime(app, db, runtime=None) -> RuntimeStartResult:
 
 
 @serialized_app
-def stop_app_runtime(app, db, runtime=None, *, preserve_for_restart=False) -> None:
+def stop_app_runtime(app, db, runtime=None, *, preserve_for_restart=False, preserve_restart_budget=False) -> None:
     """Stop an app without deleting its registered application data."""
     docker = _docker_runtime(app, db)
     if docker is not None:
@@ -170,7 +170,11 @@ def stop_app_runtime(app, db, runtime=None, *, preserve_for_restart=False) -> No
     app.resume_on_start = int(preserve_for_restart)
     _commit(db)
     if _runtime_type(app) == "python":
-        MicroAppSandbox(app, db).stop()
+        sandbox = MicroAppSandbox(app, db)
+        if preserve_restart_budget:
+            sandbox.stop(preserve_restart_budget=True)
+        else:
+            sandbox.stop()
         app.port = 0
         app.updated_at = utcnow()
         _commit(db)
