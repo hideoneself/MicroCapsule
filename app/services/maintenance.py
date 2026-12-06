@@ -9,6 +9,7 @@ from app.config import settings
 from app.database import SessionLocal, utcnow
 from app.models.app import MicroApp, AppLog
 from app.models.auth_session import AuthSession
+from app.models.managed_api import ManagedApiAudit
 from app.services.operations import directory_bytes, serialized_app
 from app.services.app_presentation import public_runtime_error
 from app.services.app_audit import audit_app
@@ -153,6 +154,12 @@ def poll():
         ids = [r[0] for r in db.query(AppLog.id).filter(AppLog.created_at < cutoff).limit(1000).all()]
         if ids:
             db.query(AppLog).filter(AppLog.id.in_(ids)).delete(synchronize_session=False)
+            db.commit()
+        audit_ids = db.query(ManagedApiAudit.id).filter(ManagedApiAudit.created_at < cutoff).limit(1000).all()
+        if audit_ids:
+            db.query(ManagedApiAudit).filter(
+                ManagedApiAudit.id.in_([item[0] for item in audit_ids])
+            ).delete(synchronize_session=False)
             db.commit()
         # Authentication cleanup owns its transaction and contains failures so
         # archive/log cleanup below continues even when the database prune fails.

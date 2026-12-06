@@ -147,6 +147,8 @@ SCHEMA = {
         'started_at finished_at created_at'
     ),
     'app_access_grants': 'app_id user_id can_manage',
+    'managed_api_audit': 'id user_id target_user_id app_id operation action result created_at',
+    'managed_api_grants': 'micro_app_id user_id operation scope_json expires_at',
     'app_launch_tickets': 'digest app_id user_id password_version expires_at',
     'auth_sessions': (
         'session_id user_id created_at expires_at last_seen_at revoked_at revoked_reason '
@@ -158,7 +160,7 @@ SCHEMA = {
     'ip_login_windows': 'client_ip window_started_at attempt_count last_attempt_at',
 }
 SQLITE_USER_VERSION = 0
-ALEMBIC_HEADS = ('012',)
+ALEMBIC_HEADS = ('013',)
 ALEMBIC_OPTIONAL = True
 
 
