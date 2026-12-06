@@ -148,6 +148,9 @@ def _issue_platform_token(db: Session, user: User, request: Request) -> str:
 @router.post("/register", response_model=TokenResponse)
 def register(req: RegisterRequest, request: Request, db: Session = Depends(get_db)):
     """注册新用户（开放注册仅允许 user 角色）"""
+    if not settings.registration_enabled:
+        raise HTTPException(status_code=403, detail="平台已关闭开放注册")
+
     ip = get_client_ip(request)
     if not getattr(settings, "login_access_rules", EMPTY_LOGIN_ACCESS_RULES).allows(ip, req.username):
         audit_logger.info("action=register result=failed reason=login_access_rules")

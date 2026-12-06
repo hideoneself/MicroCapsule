@@ -43,6 +43,7 @@ network_name = microcapsule-internal
 python_runner_image = microcapsule/python-runner:1.0.0
 
 [security]
+registration_enabled = true
 ; 静态扫描启用（上传微应用时进行 AST 静态安全扫描）
 static_scan_enabled = true
 ; 旧运行方式兼容字段；当前 Bubblewrap 使用平台服务账户，保持留空

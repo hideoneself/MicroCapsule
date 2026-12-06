@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.config import persist_login_access_rules, persist_security_policy, security_policy_values, settings
+from app.config import persist_login_access_rules, persist_registration_setting, persist_security_policy, security_policy_values, settings
 from app.services.log_presentation import admin_audit_line, admin_audit_text, public_log_text
 from app.services.system_cpu import system_cpu
 import os, glob, stat
@@ -200,6 +200,34 @@ def update_security_policy(
         "actor=%s action=security_policy_update result=success", user.id
     )
     return result
+
+
+class RegistrationSetting(BaseModel):
+    model_config = {"extra": "forbid", "strict": True}
+    enabled: bool
+
+
+@router.get("/registration", response_model=RegistrationSetting)
+def get_registration_setting(
+    _user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    return RegistrationSetting(enabled=settings.registration_enabled)
+
+
+@router.put("/registration", response_model=RegistrationSetting)
+def update_registration_setting(
+    req: RegistrationSetting,
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    try:
+        persist_registration_setting(req.enabled, settings)
+    except (OSError, RuntimeError):
+        audit_logger.warning("actor=%s action=registration_setting result=failure", user.id)
+        raise HTTPException(500, "注册设置保存失败") from None
+    audit_logger.info("actor=%s action=registration_setting enabled=%s result=success", user.id, req.enabled)
+    return req
 
 
 @router.get("/login-access")

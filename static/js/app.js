@@ -738,6 +738,7 @@
                 break;
             case "admin-security":
                 loadSecurityPolicy();
+                loadRegistrationSetting();
                 loadLoginAccess();
                 break;
             case "tasks":
@@ -2619,6 +2620,37 @@ function formatTime(iso) {
         catch(err){if(version===policyRequestVersion&&token===state.token&&err.name!=='AbortError')status.textContent='保存失败：'+err.message;}finally{if(version===policyRequestVersion)button.disabled=false;}
     }
 
+    async function loadRegistrationSetting() {
+        await changeRegistrationSetting(false);
+    }
+
+    async function changeRegistrationSetting(saving) {
+        if (state.user?.role !== 'admin' || state.currentPage !== 'admin-security') return;
+        const isCurrent = currentView();
+        const control = $('#registration-setting');
+        const status = $('#registration-setting-status');
+        if (saving && control.disabled) return;
+        const desired = control.checked;
+        control.disabled = true;
+        status.textContent = saving ? '正在保存…' : '正在加载…';
+        let loaded = false;
+        try {
+            const {enabled} = await api(saving ? 'PUT' : 'GET', '/admin/registration',
+                saving ? {enabled: desired} : null);
+            if (!isCurrent()) return;
+            control.checked = enabled;
+            $('#auth-register-tab').classList.toggle('hidden', !enabled);
+            loaded = true;
+            status.textContent = enabled ? '访客可以自行注册' : '访客注册已关闭';
+        } catch (error) {
+            if (!isCurrent()) return;
+            if (saving) control.checked = !desired;
+            status.textContent = '设置失败：' + error.message;
+        } finally {
+            if (isCurrent()) control.disabled = !(loaded || saving);
+        }
+    }
+
     const LOGIN_ACCESS_FIELDS = ['ip_blacklist', 'ip_whitelist', 'account_blacklist', 'account_whitelist'];
 
     async function editLoginAccess(event) {
@@ -3112,6 +3144,7 @@ function formatTime(iso) {
     document.getElementById('managed-api-app').addEventListener('change', () => updateManagedApp());
     document.getElementById('managed-api-operation').addEventListener('change', updateManagedOperation);
     document.getElementById('managed-api-grant-form').addEventListener('submit', saveManagedGrant);
+    document.getElementById('registration-setting').addEventListener('change', () => changeRegistrationSetting(true));
     document.getElementById('security-policy-form').addEventListener('submit', saveSecurityPolicy);
     document.getElementById('btn-security-policy-reload').addEventListener('click', loadSecurityPolicy);
     document.getElementById('login-access-form').addEventListener('submit', editLoginAccess);

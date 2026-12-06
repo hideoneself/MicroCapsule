@@ -127,6 +127,13 @@ def persist_login_access_rules(rules: LoginAccessRules, target_settings):
     _persist_security_section("login_access", values, target_settings, {"login_access_rules": rules})
 
 
+def persist_registration_setting(enabled: bool, target_settings):
+    _persist_security_section(
+        "security", {"registration_enabled": str(enabled).lower()},
+        target_settings, {"registration_enabled": enabled},
+    )
+
+
 # Kept in sync with the standalone host recovery tool and shipped ORM models by tests.
 SCHEMA = {
     'users': 'id username password_hash role display_name password_changed password_version created_at updated_at',
@@ -388,6 +395,7 @@ class Settings:
             if not lower <= getattr(self, name) <= upper:
                 raise ValueError(f"{name} must be between {lower} and {upper}")
         validate_security_policy_values(security_policy_values(self))
+        self.registration_enabled = self._config.getboolean("security", "registration_enabled", fallback=True)
         self.login_access_rules = LoginAccessRules(**{
             key: json.loads(self._config.get("login_access", key, fallback="[]"))
             for key in LoginAccessRules.__dataclass_fields__

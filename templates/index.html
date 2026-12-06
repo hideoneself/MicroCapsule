@@ -291,6 +291,16 @@
                 <div class="page-header">
                     <h1>登录与会话安全</h1>
                 </div>
+                <section class="security-policy-card" aria-labelledby="registration-title">
+                    <div class="security-policy-heading">
+                        <div>
+                            <h2 id="registration-title">开放注册</h2>
+                            <p class="session-help">关闭后，访客无法自行创建账号。管理员仍可在用户管理中创建账号。</p>
+                        </div>
+                        <label><input type="checkbox" id="registration-setting" role="switch" aria-label="允许访客注册" disabled> 允许访客注册</label>
+                    </div>
+                    <p id="registration-setting-status" class="security-policy-status" role="status"></p>
+                </section>
                 <section class="security-policy-card" aria-labelledby="security-policy-title">
                     <div class="security-policy-heading">
                         <h2 id="security-policy-title">安全策略</h2>
@@ -491,7 +501,7 @@
                 <div class="modal-body">
                     <div class="form-tabs">
                         <button class="tab active" data-tab="login">登录</button>
-                        <button class="tab" data-tab="register">注册</button>
+                        <button class="tab__REGISTER_TAB_CLASS__" id="auth-register-tab" data-tab="register">注册</button>
                     </div>
                     <form id="login-form" class="auth-form active">
                         <div class="form-group"><label>用户名</label><input type="text" id="login-username" required /></div>
