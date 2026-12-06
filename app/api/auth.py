@@ -145,6 +145,13 @@ def _issue_platform_token(db: Session, user: User, request: Request) -> str:
 
 # ---- 路由 ----
 
+@router.get("/registration")
+def registration_status():
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse({"enabled": settings.registration_enabled}, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/register", response_model=TokenResponse)
 def register(req: RegisterRequest, request: Request, db: Session = Depends(get_db)):
     """注册新用户（开放注册仅允许 user 角色）"""

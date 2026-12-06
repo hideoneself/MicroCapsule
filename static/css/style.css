@@ -748,6 +748,7 @@ code {
 
 .auth-form { display: none; }
 .auth-form.active { display: block; }
+#auth-register-tab[hidden], #register-form[hidden] { display: none; }
 
 .form-error { color: var(--red-400); font-size: 12px; margin-top: 8px; text-align: center; min-height: 18px; }
 

@@ -415,7 +415,7 @@ def _render_frontend():
     with open(index_html, encoding="utf-8") as source:
         html = source.read().replace("__ASSET_VERSION__", release.asset_version)
     html = html.replace("__PLATFORM_VERSION__", escape(version_label))
-    html = html.replace("__REGISTER_TAB_CLASS__", "" if settings.registration_enabled else " hidden")
+    html = html.replace("__REGISTER_HIDDEN__", "" if settings.registration_enabled else " hidden")
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
 

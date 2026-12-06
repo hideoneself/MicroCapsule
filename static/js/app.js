@@ -276,9 +276,34 @@
     // ============================================================
     //  认证
     // ============================================================
+    function applyRegistrationVisibility(enabled) {
+        const tab = $('#auth-register-tab');
+        tab.hidden = !enabled;
+        DOM.registerForm.hidden = !enabled;
+        if (!enabled) {
+            tab.classList.remove('active');
+            DOM.registerForm.classList.remove('active');
+            $('#auth-login-tab').classList.add('active');
+            DOM.loginForm.classList.add('active');
+        }
+    }
+
+    let registrationVisibilityVersion = 0;
+
+    async function refreshRegistrationVisibility() {
+        const version = ++registrationVisibilityVersion;
+        try {
+            const {enabled} = await api('GET', '/auth/registration', null, undefined, null);
+            if (version === registrationVisibilityVersion && typeof enabled === 'boolean') {
+                applyRegistrationVisibility(enabled);
+            }
+        } catch { /* The server-rendered setting remains valid if the request fails. */ }
+    }
+
     function showLogin() {
         clearCredentialForms();
         DOM.loginModal.classList.remove("hidden");
+        refreshRegistrationVisibility();
     }
 
     function hideLogin() {
@@ -489,6 +514,7 @@
 
     async function handleRegister(e) {
         e.preventDefault();
+        if (DOM.registerForm.hidden) return;
         const username = $("#reg-username").value.trim();
         const password = $("#reg-password").value;
         const display = $("#reg-display").value.trim();
@@ -2639,7 +2665,8 @@ function formatTime(iso) {
                 saving ? {enabled: desired} : null);
             if (!isCurrent()) return;
             control.checked = enabled;
-            $('#auth-register-tab').classList.toggle('hidden', !enabled);
+            registrationVisibilityVersion++;
+            applyRegistrationVisibility(enabled);
             loaded = true;
             status.textContent = enabled ? '访客可以自行注册' : '访客注册已关闭';
         } catch (error) {
@@ -3258,6 +3285,7 @@ function formatTime(iso) {
 
     DOM.tabs.forEach((tab) => {
         tab.addEventListener("click", () => {
+            if (tab.hidden) return;
             DOM.tabs.forEach((t) => t.classList.remove("active"));
             tab.classList.add("active");
             const target = tab.dataset.tab;
