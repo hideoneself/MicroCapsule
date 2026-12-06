@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.config import persist_login_access_rules, persist_security_policy, security_policy_values, settings
-from app.services.log_presentation import public_log_text, public_log_line
+from app.services.log_presentation import admin_audit_line, admin_audit_text, public_log_text
 from app.services.system_cpu import system_cpu
 import os, glob, stat
 from app.models.user import User
@@ -763,7 +763,7 @@ def get_system_stats(
         if os.path.exists(audit_path):
             with open(audit_path, "r", encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
-                recent_audit = [public_log_line(line.strip()) for line in lines[-5:]]
+                recent_audit = [admin_audit_line(line.strip()) for line in lines[-5:]]
     except Exception:
         pass
 
@@ -870,7 +870,7 @@ def get_audit_logs(
     audit_key = f"audit.{today_str()}.log"
     from app.log_utils import dated_log_summary
     result = dated_log_summary(settings.logs_dir, 'audit', lines, include_history)
-    result['content'] = public_log_text(result['content'])
+    result['content'] = admin_audit_text(result['content'])
 
     # 列出所有历史审计日志文件
     import glob

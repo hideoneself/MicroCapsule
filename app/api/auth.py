@@ -225,9 +225,6 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
     """用户登录"""
     policy = login_security_policy or SecurityPolicy.from_settings(settings)
     client_ip = get_client_ip(request)
-    if not getattr(settings, "login_access_rules", EMPTY_LOGIN_ACCESS_RULES).allows(client_ip, req.username):
-        audit_logger.info("action=login result=failed reason=login_access_rules")
-        raise HTTPException(status_code=401, detail="用户名或密码错误")
     try:
         ip = normalize_client_ip(client_ip)
     except ValueError:
@@ -237,6 +234,10 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
         username_key = normalize_username(req.username)
     except ValueError:
         username_key = "<invalid>"
+
+    if not getattr(settings, "login_access_rules", EMPTY_LOGIN_ACCESS_RULES).allows(client_ip, req.username):
+        audit_logger.info("user=%s ip=%s action=login result=failed reason=login_access_rules", username_key, ip)
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
 
     decision = check_login_allowed(
         db, req.username, ip, policy
