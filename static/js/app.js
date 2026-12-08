@@ -1184,7 +1184,12 @@
         const statusCls = { running: "badge-running", stopped: "badge-stopped", error: "badge-error" };
         const rows = items.map(app => {
             const visibleStatus = app.can_manage ? app.status : (app.status === "running" ? "running" : "stopped");
-            return '<tr><td><strong>' + escapeHtml(app.name) + '</strong><code>' + escapeHtml(app.app_id) + '</code></td>'
+            const name = escapeHtml(app.name);
+            const nameCell = app.status === "running"
+                ? '<button type="button" class="market-app-name" data-action="visit" data-appid="'
+                    + escapeHtml(app.app_id) + '">' + name + '</button>'
+                : '<strong>' + name + '</strong>';
+            return '<tr><td>' + nameCell + '<code>' + escapeHtml(app.app_id) + '</code></td>'
                 + '<td>v' + escapeHtml(app.version) + '</td>'
                 + '<td><span class="badge ' + (statusCls[visibleStatus] || "badge-stopped") + '">'
                 + escapeHtml(statusLabels[visibleStatus] || visibleStatus) + '</span></td>'
