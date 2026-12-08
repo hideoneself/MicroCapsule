@@ -209,6 +209,7 @@ class PodmanRuntime:
         args = [
             "run",
             "--detach",
+            "--pull=never",
             "--name", f"mc-{app_id}",
             "--label", f"{_MANAGED_LABEL}=true",
             "--label", f"{_APP_ID_LABEL}={app_id}",
