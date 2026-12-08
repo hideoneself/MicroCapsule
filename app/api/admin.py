@@ -337,7 +337,7 @@ def list_users(
         .limit(page_size)
         .all()
     )
-    return {"total": total, "items": [u.to_dict() for u in items]}
+    return {"total": total, "items": [{**u.to_dict(), "last_login_at": _session_utc_iso(u.last_login_at)} for u in items]}
 
 
 @router.post("/users", status_code=201)

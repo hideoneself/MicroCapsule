@@ -1970,10 +1970,10 @@
             next.disabled = page * 50 >= res.total;
             document.getElementById('admin-users-page').textContent = page + ' / ' + Math.max(1, Math.ceil(res.total / 50));
             DOM.adminUsersTable.innerHTML = res.items.length ? res.items.map(renderUserRow).join('')
-                : '<tr><td colspan="7">未找到匹配的用户</td></tr>';
+                : '<tr><td colspan="8">未找到匹配的用户</td></tr>';
         } catch (err) {
             if (isCurrent() && version === adminUserRequest) DOM.adminUsersTable.innerHTML =
-                '<tr><td colspan="7">' + escapeHtml(err.message) + '</td></tr>';
+                '<tr><td colspan="8">' + escapeHtml(err.message) + '</td></tr>';
         }
     }
 
@@ -1992,6 +1992,7 @@
             + "<td>" + escapeHtml(u.display_name || "-") + "</td>"
             + "<td><span class=\"badge " + cls + "\">" + label + "</span></td>"
             + "<td>" + formatTime(u.created_at) + "</td>"
+            + "<td>" + (u.last_login_at ? formatTime(u.last_login_at) : "—") + "</td>"
             + "<td class=\"col-actions\" style=\"white-space:nowrap;\">"
             + (state.user?.id !== u.id
                 ? "<button class=\"btn btn-sm\" data-action=\"reset-pwd\" data-uid=\"" + u.id + "\" title=\"重置密码\">🔑 重置</button>"

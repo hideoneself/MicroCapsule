@@ -136,7 +136,7 @@ def persist_registration_setting(enabled: bool, target_settings):
 
 # Kept in sync with the standalone host recovery tool and shipped ORM models by tests.
 SCHEMA = {
-    'users': 'id username password_hash role display_name password_changed password_version created_at updated_at',
+    'users': 'id username password_hash role display_name password_changed password_version last_login_at created_at updated_at',
     'micro_apps': (
         'id app_id name version description owner_id status resume_on_start storage_path '
         'max_memory_mb max_cpu_time_s execution_mode health_path restart_limit restart_count last_error '
@@ -167,7 +167,7 @@ SCHEMA = {
     'ip_login_windows': 'client_ip window_started_at attempt_count last_attempt_at',
 }
 SQLITE_USER_VERSION = 0
-ALEMBIC_HEADS = ('013',)
+ALEMBIC_HEADS = ('014',)
 ALEMBIC_OPTIONAL = True
 
 
