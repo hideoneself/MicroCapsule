@@ -454,9 +454,10 @@ code {
 .market-list td:first-child strong, .market-list td:first-child code { display: block; }
 .market-list td:first-child code { margin-top: 3px; color: var(--text-muted); font-size: 11px; }
 .market-app-name {
-    padding: 0; border: 0; background: none; color: var(--blue-300); font: inherit;
-    font-weight: 650; text-align: start; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+    padding: 0; border: 0; background: none; color: inherit; font: inherit;
+    font-weight: 650; text-align: start; cursor: pointer;
 }
+.market-app-name:hover, .market-app-name:focus-visible { color: var(--blue-300); }
 .market-app-name:focus-visible { outline: 2px solid var(--cyan-400); outline-offset: 3px; }
 .market-list-description { max-width: 360px; color: var(--text-secondary) !important; }
 .market-list th:last-child, .market-list td:last-child { text-align: right; }
