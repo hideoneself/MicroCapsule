@@ -34,7 +34,7 @@ from app.services.scanner import scan_directory
 from app.api.common import clamp_page
 from app.services.app_audit import audit_actor
 from app.services.app_resources import sample_visible_resources
-from app.services.app_health_monitor import app_health_monitor
+from app.services.app_health_monitor import app_health_monitor, probe_health
 from app.services.app_presentation import (
     audit_app, describe_app, runtime_view, public_runtime_error, runtime_error_status,
 )
@@ -501,6 +501,26 @@ def update_app_policy(
         return {'message': '运行策略已更新，应用数据保持不变', 'app': _describe_app(session, user, row)}
 
     return update(app, db)
+
+
+@router.post('/{app_id}/health-check')
+def check_app_health(app_id: str, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    """Run one configured local probe without changing monitor state or restart counters."""
+    app = _get_app_or_404(db, app_id)
+    require_manage(db, user, app)
+    from app.services.operations import serialized_app
+
+    @serialized_app
+    def check(row, session):
+        if settings.docker_enabled or row.runtime_type != 'python' or row.execution_mode != 'service':
+            raise HTTPException(409, '仅本机 Python 常驻服务支持立即检查')
+        if row.status != 'running' or not row.port or not row.health_path:
+            raise HTTPException(409, '请先配置健康检查路径并启动应用')
+        port, path = row.port, row.health_path
+        session.rollback()
+        return {'healthy': probe_health(port, path), 'checked_at': utcnow().isoformat()}
+
+    return check(app, db)
 
 
 class AccessUpdateRequest(BaseModel):

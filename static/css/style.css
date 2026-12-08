@@ -1101,3 +1101,7 @@ code {
     .security-policy-card { padding: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .session-dialog *,.security-policy-card * { animation: none !important; transition: none !important; } }
+
+#app-policy-panel { grid-column: 1 / -1; }
+#app-policy-panel[hidden], #policy-cpu-field[hidden] { display: none; }
+#app-policy-form { margin-top: 16px; }

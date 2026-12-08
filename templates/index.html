@@ -158,6 +158,22 @@
                         <h3>生命周期管理</h3>
                         <div class="action-group" id="detail-actions"></div>
                     </div>
+                    <div class="detail-card" id="app-policy-panel" hidden>
+                        <h3>运行策略</h3>
+                        <p class="page-desc" id="app-policy-hint"></p>
+                        <form id="app-policy-form" class="security-policy-grid">
+                            <label>健康检查路径<input id="policy-health-path" maxlength="256" placeholder="/api/health"></label>
+                            <label>自动重启上限<input id="policy-restart-limit" type="number" min="0" max="5" required></label>
+                            <label>内存上限（MB）<input id="policy-max-memory-mb" type="number" min="64" max="65536" required></label>
+                            <label>目录容量上限（MB）<input id="policy-max-disk-mb" type="number" min="64" max="102400" required></label>
+                            <label id="policy-cpu-field">CPU 时间预算（秒）<input id="policy-max-cpu-time" type="number" min="1" max="86400" required></label>
+                            <div class="security-policy-actions">
+                                <button type="button" class="btn" id="btn-check-app-health">立即检查</button>
+                                <button type="submit" class="btn btn-primary" id="btn-save-app-policy">保存运行策略</button>
+                            </div>
+                        </form>
+                        <p id="app-policy-status" class="security-policy-status" role="status"></p>
+                    </div>
                     <div class="detail-card" id="app-env-panel" style="grid-column:1/-1;">
                         <h3>ENV 环境变量</h3>
                         <div class="log-toolbar">

@@ -663,6 +663,13 @@
             editor.value = '';
             delete editor.dataset.appId;
         }
+        const policy = document.getElementById('app-policy-panel');
+        policy.hidden = true;
+        for (const id of ['policy-health-path','policy-restart-limit','policy-max-memory-mb',
+                          'policy-max-disk-mb','policy-max-cpu-time']) document.getElementById(id).value = '';
+        document.getElementById('app-policy-status').textContent = '';
+        document.getElementById('app-policy-form').onsubmit = null;
+        document.getElementById('btn-check-app-health').onclick = null;
         for (const id of ['env-status','config-status']) document.getElementById(id).textContent = '';
         for (const id of ['btn-load-env','btn-save-env','btn-load-config','btn-save-config'])
             document.getElementById(id).onclick = null;
@@ -1250,6 +1257,75 @@
             `<span class="runtime-health" data-health="${health}"><i class="runtime-dot" aria-hidden="true"></i>${label}</span>` + lastCheck + identityHtml;
     }
 
+    function configureAppPolicy(app) {
+        const panel = $('#app-policy-panel');
+        panel.hidden = app.can_manage !== true || app.runtime_backend !== 'native' || app.runtime_type !== 'python';
+        if (panel.hidden) return;
+
+        const fields = {
+            health_path: $('#policy-health-path'),
+            restart_limit: $('#policy-restart-limit'),
+            max_memory_mb: $('#policy-max-memory-mb'),
+            max_disk_mb: $('#policy-max-disk-mb'),
+            max_cpu_time_s: $('#policy-max-cpu-time'),
+        };
+        const locked = ['running', 'stopping'].includes(app.status);
+        const service = app.execution_mode === 'service';
+        const form = $('#app-policy-form');
+        const save = $('#btn-save-app-policy');
+        const check = $('#btn-check-app-health');
+        const status = $('#app-policy-status');
+        const isCurrent = currentView();
+        const path = '/apps/' + encodeURIComponent(app.app_id);
+
+        $('#policy-cpu-field').hidden = service;
+        $('#app-policy-hint').textContent = locked
+            ? '修改策略前请先停止微应用。立即检查只探测一次。'
+            : '自动重启上限为 0 时仅告警。保存后可重新启动应用。';
+        status.textContent = '';
+        for (const [field, input] of Object.entries(fields)) {
+            input.value = app[field] ?? '';
+            input.disabled = locked || (service && field === 'max_cpu_time_s')
+                || (!service && (field === 'restart_limit' || field === 'health_path'));
+        }
+
+        save.disabled = locked;
+        check.disabled = app.status !== 'running' || !service || !app.health_path;
+        form.onsubmit = async event => {
+            event.preventDefault();
+            if (!isCurrent() || save.disabled) return;
+            save.disabled = true;
+            status.textContent = '正在保存…';
+            const data = Object.fromEntries(Object.entries(fields).filter(([, input]) => !input.disabled)
+                .map(([field, input]) => [field, field === 'health_path' ? input.value.trim() : Number(input.value)]));
+            try {
+                await api('PUT', path + '/policy', data);
+                if (!isCurrent()) return;
+                await loadDetail(app.app_id);
+                if (isCurrent()) status.textContent = '运行策略已保存';
+            } catch (error) {
+                if (isCurrent() && !detailFailed(isCurrent, error)) {
+                    status.textContent = error.message;
+                    save.disabled = false;
+                }
+            }
+        };
+        check.onclick = async () => {
+            if (!isCurrent() || check.disabled) return;
+            check.disabled = true;
+            status.textContent = '正在检查…';
+            try {
+                const data = await api('POST', path + '/health-check');
+                if (isCurrent()) status.textContent = (data.healthy ? '检查通过' : '检查未通过')
+                    + ' · ' + formatHealthTime(data.checked_at);
+            } catch (error) {
+                if (isCurrent() && !detailFailed(isCurrent, error)) status.textContent = error.message;
+            } finally {
+                if (isCurrent()) check.disabled = false;
+            }
+        };
+    }
+
     async function loadDetail(appId) {
         const isCurrent = currentView();
         try {
@@ -1298,6 +1374,7 @@
                 if (canAdminister) actions.push(button('delete', '✕ 删除', 'btn-danger'));
             }
             DOM.detailActions.innerHTML = actions.join('');
+            configureAppPolicy(app);
             ['app-env-panel','app-config-panel','app-logs-panel','app-scan-panel'].forEach(function(id) {
                 const panel = document.getElementById(id);
                 if (panel) panel.classList.toggle('hidden', !canManage);
