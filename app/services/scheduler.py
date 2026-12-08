@@ -12,10 +12,13 @@ import datetime
 
 from sqlalchemy.orm import sessionmaker
 
+from app.config import settings
 from app.database import engine, utcnow, to_cst
+from app.models.operations_history import ScheduledRun
+from app.services.task_history import finish_run, scheduled_run_id
 from app.models.app import MicroApp
 from app.models.task import ScheduledTask
-from app.services.sandbox import SandboxError, is_app_starting
+from app.services.sandbox import is_app_starting
 from app.services.app_lifecycle import start_app_runtime
 from app.services.app_presentation import public_runtime_error
 from app.services.app_audit import audit_app
@@ -100,30 +103,33 @@ def _poll_once():
                         | (ScheduledTask.last_scheduled_at < minute_start),
                     ).update({ScheduledTask.last_scheduled_at: minute_start},
                              synchronize_session=False)
-                    db.commit()
                     if not claimed:
+                        db.rollback()
                         continue
 
-                    logger.info(f"定时任务 {task.id}: 启动应用 {task.app_id}")
+                    app_id = task.app_id
+                    run = ScheduledRun(task_id=task.id, started_at=utcnow(), status="running", detail="")
+                    db.add(run)
+                    db.flush()
+                    run_id = run.id
+                    native_task = not settings.docker_enabled and app.runtime_type == "python" and app.execution_mode == "task"
+                    db.commit()
+                    token = scheduled_run_id.set(run_id if native_task else None)
                     try:
                         start_app_runtime(app, db)
-                        audit_app(0, task.app_id, 'start', 'success')
-                        task.last_run_at = now_utc.replace(tzinfo=None)
+                        task.last_run_at = utcnow()
+                        if not native_task:
+                            finish_run(db, run_id, "started")
                         db.commit()
-                        logger.info(
-                            f"定时任务 {task.id}: 应用已启动"
-                        )
-                    except SandboxError as e:
-                        # 标记为异常，避免每 30 秒无意义重试
-                        try:
-                            app.status = "error"
-                            # The runtime owns port cleanup. A container that
-                            # could not be removed may still hold its port.
-                            db.commit()
-                        except Exception:
-                            db.rollback()
-                        logger.error("定时应用启动失败 code=%s", public_runtime_error(e))
-                        audit_app(0, task.app_id, 'start', 'failure')
+                        audit_app(0, app_id, 'start', 'success')
+                    except Exception as error:
+                        db.rollback()
+                        finish_run(db, run_id, "failed", public_runtime_error(error))
+                        db.commit()
+                        logger.error("定时应用启动失败 code=%s", public_runtime_error(error))
+                        audit_app(0, app_id, 'start', 'failure')
+                    finally:
+                        scheduled_run_id.reset(token)
             except Exception as e:
                 logger.error("定时任务执行失败 code=%s", public_runtime_error(e))
                 db.rollback()

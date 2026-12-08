@@ -1,13 +1,19 @@
 # 微舱（MicroCapsule）离线微应用托管平台
 
-当前正式版：[v1.6.1](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.6.1)。默认分支 `main` 已同步该版本的程序源码，源码版本见 [VERSION](VERSION)。
+当前正式版：[v1.6.10](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.6.10)。默认分支 `main` 已同步该版本的程序源码，源码版本见 [VERSION](VERSION)。
 
 面向企业内网隔离环境的微应用自动化托管与调度平台，支持微应用的
 上传、静态扫描、沙箱运行、定时调度、日志审计与平台在线升级。
 
+## 1.6.10 发布内容
+
+本版包含接口授权预览、定时任务历史、平台 SQLite 定时备份、微应用上传预检和本机 Python 微应用回滚，以及宿主 CPU／内存趋势与健康告警确认。
+
+代码部署可通过 [OCI 服务单元](deploy/systemd/microcapsule-oci.service) 接入 Podman。原生 OCI 上传要求服务已配置并就绪，主服务通过 `MICROCAPSULE_OCI_WORKER_SOCKET` 访问本地代理。参考单元使用 `/opt/microcapsule` 安装路径以及已配置 rootless UID/GID 映射的 `micro` 账号。上传的 ZIP 根目录包含 `config.json` 和 `image.tar`。签名升级包用于已有平台，Podman 和配套 systemd 配置需在宿主机上准备。
+
 ## 当前部署与应用授权
 
-生产路径为 **systemd + 代码部署**（`install.sh`）；Docker 部署能力保留但当前未启用，本文中的 Docker 操作说明不代表生产服务器已部署 Docker。本次权限与资源改动不执行服务器部署。
+生产路径为 **systemd + 代码部署**（`install.sh`）；Docker 部署能力保留但当前未启用，本文中的 Docker 操作说明不代表生产服务器已部署 Docker。代码部署可接入独立的 rootless Podman 服务运行 OCI 微应用。
 
 新注册普通用户默认没有应用授权，应用市场为空。平台管理员进入「用户管理 → 应用权限」，按应用选择「无权限 / 访问 / 管理」后保存。授权集中在用户管理中；应用所有者和委派管理账号不能转授权限。管理员对全部应用、开发者对自己拥有的应用保留固有管理权限，授权面板将其锁定。
 

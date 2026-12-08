@@ -33,6 +33,7 @@ class User(Base):
     password_version: Mapped[int] = mapped_column(
         Integer, default=1, server_default="1"
     )
+    last_login_at: Mapped[datetime.datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, default=utcnow
     )

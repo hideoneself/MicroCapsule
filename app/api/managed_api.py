@@ -100,16 +100,30 @@ def _validate_scope(endpoint, scope):
     return scope
 
 
-@router.put("/admin/managed-apis/{app_id}/{operation}/grants/{user_id}")
-def save_grant(app_id: str, operation: str, user_id: int, body: GrantUpdate, db: Session = Depends(get_db),
-               admin: User = Depends(admin_required), _changed: User = Depends(require_password_changed)):
-    reader, endpoint = _get_operation(db, app_id, operation)
-    if db.get(User, user_id) is None:
+def _grant_draft(db, app_id, operation, user_id, body):
+    microapp, endpoint = _get_operation(db, app_id, operation)
+    target = db.get(User, user_id)
+    if target is None:
         raise HTTPException(404, "用户不存在")
     try:
         scope = _validate_scope(endpoint, body.scope)
     except ValueError as error:
         raise HTTPException(422, str(error)) from None
+    return microapp, endpoint, target, scope
+
+
+@router.post("/admin/managed-apis/{app_id}/{operation}/grants/{user_id}/preview")
+def preview_grant(app_id: str, operation: str, user_id: int, body: GrantUpdate, db: Session = Depends(get_db),
+                  _admin: User = Depends(admin_required), _changed: User = Depends(require_password_changed)):
+    microapp, endpoint, target, scope = _grant_draft(db, app_id, operation, user_id, body)
+    return {"app_name": microapp.name, "operation_label": endpoint.label, "username": target.username,
+            "scope": scope, "valid_days": body.valid_days}
+
+
+@router.put("/admin/managed-apis/{app_id}/{operation}/grants/{user_id}")
+def save_grant(app_id: str, operation: str, user_id: int, body: GrantUpdate, db: Session = Depends(get_db),
+               admin: User = Depends(admin_required), _changed: User = Depends(require_password_changed)):
+    reader, endpoint, _target, scope = _grant_draft(db, app_id, operation, user_id, body)
     key = (reader.id, user_id, endpoint.grant_key)
     grant = db.get(ManagedApiGrant, key)
     if not grant:

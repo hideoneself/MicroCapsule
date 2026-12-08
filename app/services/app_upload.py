@@ -3,17 +3,20 @@ from dataclasses import asdict
 from types import SimpleNamespace
 import json
 import os
+import stat
 from pathlib import Path
 import re
 import shutil
 import uuid
+import ast
+import tempfile
 
 from fastapi import HTTPException
 
 from app.config import settings
 from app.database import utcnow
 from app.models.app import AppUploadRecord, MicroApp
-from app.services.app_lifecycle import prepare_app_runtime, stop_app_runtime
+from app.services.app_lifecycle import prepare_app_runtime, remove_app_runtime, stop_app_runtime
 from app.services.app_presentation import audit_app, describe_app, public_runtime_error, runtime_error_status
 from app.services.auth import check_permission
 from app.services.app_audit import audit_actor
@@ -47,6 +50,18 @@ class _InstallSession:
 def _require_owner(user, app):
     if user.role != 'admin' and not (user.role == 'developer' and app.owner_id == user.id):
         raise HTTPException(403, '权限不足：只有管理员或应用所有者可以升级此应用')
+
+
+def _oci_upload_available():
+    if settings.docker_enabled:
+        return True
+    worker = os.getenv("MICROCAPSULE_OCI_WORKER_SOCKET")
+    if not worker or not settings.containers_enabled:
+        return False
+    try:
+        return stat.S_ISSOCK(os.stat(worker).st_mode)
+    except OSError:
+        return False
 
 
 def _metadata(zip_path, runtime_type, original_filename):
@@ -119,6 +134,7 @@ def _replace(zip_path, metadata, runtime_type, db, user, upload_size, safe_filen
         raise HTTPException(400, '应用安装目录无效')
     temporary = app_root / f'{app_id}.tmp{uuid.uuid4().hex}'
     backup = None
+    previous = None
     installed = False
     with app_operation_lock(app_id), audit_actor(actor):
         # Re-query under the same lock used by lifecycle operations: ownership
@@ -126,6 +142,9 @@ def _replace(zip_path, metadata, runtime_type, db, user, upload_size, safe_filen
         existing = db.query(MicroApp).filter_by(app_id=app_id).populate_existing().first()
         if existing:
             _require_owner(user, existing)
+            if not settings.docker_enabled and existing.runtime_type == runtime_type == 'python':
+                from app.services.app_rollback import rollback_metadata
+                previous = rollback_metadata(existing)
         try:
             if runtime_type == 'oci':
                 temporary.mkdir(mode=0o750)
@@ -147,6 +166,8 @@ def _replace(zip_path, metadata, runtime_type, db, user, upload_size, safe_filen
                 # A failed upgrade restores the old stopped installation. Stopping
                 # the previous process/container is an explicit earlier boundary.
                 stop_app_runtime(existing, db)
+                if not settings.docker_enabled and existing.runtime_type == 'oci' and existing.container_id:
+                    remove_app_runtime(existing, db)
                 if settings.docker_enabled and existing.container_id:
                     from app.services.docker_python_runtime import DockerPythonRuntime
                     from app.services.docker_oci_runtime import DockerOCIRuntime
@@ -212,7 +233,14 @@ def _replace(zip_path, metadata, runtime_type, db, user, upload_size, safe_filen
         finally:
             shutil.rmtree(temporary, ignore_errors=True)
         if backup is not None:
-            shutil.rmtree(backup, ignore_errors=True)
+            if previous:
+                from app.services.app_rollback import retain_previous
+                try:
+                    retain_previous(app_root, candidate, backup, previous)
+                except OSError:
+                    audit_app(actor, app_id, 'upload_rollback', 'failure')
+            else:
+                shutil.rmtree(backup, ignore_errors=True)
         return candidate
 
 
@@ -226,8 +254,8 @@ async def install_upload(file, runtime_type, db, user):
             raise HTTPException(403, '权限不足：无法上传应用')
         if runtime_type not in ('python', 'oci'):
             raise HTTPException(400, 'runtime_type 仅支持 python 或 oci')
-        if runtime_type == 'oci' and not settings.docker_enabled:
-            raise HTTPException(503, 'oci_upload_requires_docker')
+        if runtime_type == 'oci' and not _oci_upload_available():
+            raise HTTPException(503, 'OCI 运行服务尚未就绪')
         original = os.path.basename((file.filename or '').replace('\\', '/'))
         if not original.endswith('.zip'):
             raise HTTPException(400, '仅支持 .zip 格式')
@@ -256,3 +284,44 @@ async def install_upload(file, runtime_type, db, user):
     finally:
         if zip_path is not None:
             zip_path.unlink(missing_ok=True)
+
+
+async def preflight_upload(file, runtime_type, db, user):
+    if not check_permission(user, 'upload_app'):
+        raise HTTPException(403, '权限不足：无法上传应用')
+    if runtime_type not in ('python', 'oci'):
+        raise HTTPException(400, '运行类型无效')
+    if runtime_type == 'oci' and not _oci_upload_available():
+        raise HTTPException(503, 'OCI 运行服务尚未就绪')
+    original = Path((file.filename or '').replace('\\', '/')).name
+    if not original.endswith('.zip'):
+        raise HTTPException(400, '仅支持 ZIP 应用包')
+    with tempfile.TemporaryDirectory(prefix='app-preflight-', dir=settings.uploads_dir) as directory:
+        archive = Path(directory, 'package.zip')
+        try:
+            await save_upload(file, str(archive), MAX_APP_UPLOAD_SIZE)
+            info = _metadata(archive, runtime_type, original)
+            existing = db.query(MicroApp).filter_by(app_id=info['app_id']).first()
+            if existing:
+                _require_owner(user, existing)
+            result = {'app_id': info['app_id'], 'name': info['name'], 'version': info['version'],
+                      'existing_version': existing.version if existing else None}
+            if runtime_type == 'oci':
+                return result
+            root = Path(directory, 'payload')
+            MicroAppSandbox.extract_app(str(archive), str(root))
+            if not (root / 'main.py').is_file() or not (root / 'config.json').is_file():
+                raise ValueError('ZIP 根目录缺少 main.py 或 config.json')
+            ast.parse((root / 'main.py').read_bytes(), filename='main.py')
+            findings = scan_directory(str(root)) if settings.static_scan_enabled else []
+            if any(item.get('severity') == 'HIGH' for item in findings):
+                raise HTTPException(400, '静态扫描发现高风险项')
+            requirements = root / 'requirements.txt'
+            wheels = len(list((root / 'packages').glob('*.whl')))
+            if requirements.is_file() and any(line.strip() and not line.lstrip().startswith('#')
+                                              for line in requirements.read_text().splitlines()) and not wheels:
+                raise HTTPException(400, '存在依赖清单但缺少离线 wheel')
+            return {**result, 'templates': (root / 'templates').is_dir(), 'static': (root / 'static').is_dir(),
+                    'wheels': wheels}
+        except (SandboxError, ContainerBundleError, SyntaxError, ValueError, OSError, RuntimeError):
+            raise HTTPException(400, '应用包预检失败，请检查入口、配置和离线依赖') from None

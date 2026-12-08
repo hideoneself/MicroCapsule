@@ -158,7 +158,23 @@
                         <h3>生命周期管理</h3>
                         <div class="action-group" id="detail-actions"></div>
                     </div>
-                    <div class="detail-card" id="app-env-panel" style="grid-column:1/-1;">
+                    <div class="detail-card" id="app-policy-panel" hidden>
+                        <h3>运行策略</h3>
+                        <p class="page-desc" id="app-policy-hint"></p>
+                        <form id="app-policy-form" class="security-policy-grid">
+                            <label>健康检查路径<input id="policy-health-path" maxlength="256" placeholder="/api/health"></label>
+                            <label>自动重启上限<input id="policy-restart-limit" type="number" min="0" max="5" required></label>
+                            <label>内存上限（MB）<input id="policy-max-memory-mb" type="number" min="64" max="65536" required></label>
+                            <label>目录容量上限（MB）<input id="policy-max-disk-mb" type="number" min="64" max="102400" required></label>
+                            <label id="policy-cpu-field">CPU 时间预算（秒）<input id="policy-max-cpu-time" type="number" min="1" max="86400" required></label>
+                            <div class="security-policy-actions">
+                                <button type="button" class="btn" id="btn-check-app-health">立即检查</button>
+                                <button type="submit" class="btn btn-primary" id="btn-save-app-policy">保存运行策略</button>
+                            </div>
+                        </form>
+                        <p id="app-policy-status" class="security-policy-status" role="status"></p>
+                    </div>
+                    <div class="detail-card detail-config-card hidden" id="app-env-panel">
                         <h3>ENV 环境变量</h3>
                         <div class="log-toolbar">
                             <button class="btn btn-sm" id="btn-load-env">加载</button>
@@ -169,7 +185,7 @@
                             placeholder="API_KEY=your_key_here&#10;DB_HOST=192.168.1.100&#10;DB_PORT=1521&#10;LOG_LEVEL=DEBUG"></textarea>
                         <p id="env-status" style="margin-top:6px;font-size:12px;color:var(--text-muted);"></p>
                     </div>
-                    <div class="detail-card" id="app-config-panel" style="grid-column:1/-1;">
+                    <div class="detail-card detail-config-card hidden" id="app-config-panel">
                         <h3>JSON 运行时配置</h3>
                         <div class="log-toolbar">
                             <button class="btn btn-sm" id="btn-load-config">加载文件</button>
@@ -275,7 +291,7 @@
                         </div>
                         <div class="table-container">
                             <table class="data-table" id="admin-users-table">
-                                <thead><tr><th>ID</th><th>用户名</th><th>显示名</th><th>角色</th><th>创建时间</th><th>密码</th><th class="col-actions">操作</th></tr></thead>
+                                <thead><tr><th>ID</th><th>用户名</th><th>显示名</th><th>角色</th><th>创建时间</th><th>最近登录时间</th><th>密码</th><th class="col-actions">操作</th></tr></thead>
                                 <tbody></tbody>
                             </table>
                         </div>
@@ -348,16 +364,19 @@
                     <form id="managed-api-grant-form" class="security-policy-grid">
                         <label>微应用<select id="managed-api-app" name="app_id" required></select></label>
                         <label>接口<select id="managed-api-operation" name="operation" required></select></label>
-                        <label>用户 ID<input name="user_id" type="number" min="1" required></label>
+                        <label>搜索用户名<input id="managed-user-search" maxlength="64" placeholder="输入部分用户名"></label>
+                        <label>授权用户<select id="managed-api-user" name="user_id" required><option value="">选择用户</option></select></label>
                         <label data-managed-scope>数据表<input name="table" maxlength="64"></label>
                         <label>有效天数（留空为长期）<input name="valid_days" type="number" min="1" max="365"></label>
                         <label data-managed-scope>允许读取的字段（每行一个）<textarea name="columns" rows="4"></textarea></label>
                         <label data-managed-scope>行过滤（可选，每行一个）<textarea name="filters" rows="4" placeholder="department=销售部"></textarea></label>
                         <div class="security-policy-actions">
+                            <button class="btn" id="btn-preview-managed-grant" type="button">测试授权</button>
                             <button class="btn btn-primary" id="btn-save-managed-grant" type="submit" disabled>保存或更新授权</button>
                         </div>
                     </form>
                     <p class="security-policy-status" id="managed-api-status" role="status"></p>
+                    <pre id="managed-api-preview" class="security-policy-status" aria-live="polite"></pre>
                 </section>
                 <section class="admin-section">
                     <h2>现有授权</h2>
@@ -388,6 +407,14 @@
                             <tbody></tbody>
                         </table>
                     </div>
+                    <section id="task-run-panel" class="adm-panel" hidden>
+                        <div class="adm-panel-heading"><h3 id="task-run-title">执行记录</h3></div>
+                        <div class="table-container"><table class="data-table">
+                            <thead><tr><th>开始时间</th><th>结束时间</th><th>耗时</th><th>结果</th><th>说明</th></tr></thead>
+                            <tbody id="task-run-items"></tbody>
+                        </table></div>
+                    </section>
+
                 </div>
 
                 
@@ -395,17 +422,52 @@
 
             <!-- ===================== 平台日志 ===================== -->            <!-- ===================== 管理仪表盘 ===================== -->
             <section class="page" id="page-admin-dashboard">
-                <div class="page-header adm-header"><div><h1>管理仪表盘</h1><p class="page-desc">系统资源与运行状态概览</p></div><div class="adm-refresh"><span id="adm-updated" aria-live="polite">等待加载</span><button class="btn btn-sm" onclick="loadAdminDashboard()">↻ 刷新数据</button></div></div>
-                <div class="adm-metrics"><article class="adm-metric adm-metric--users"><div class="adm-metric-heading"><span>用户总数</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.87"/></svg></div><div class="adm-metric-value" id="adm-stat-users">—</div><p>已注册的平台用户</p></article><article class="adm-metric adm-metric--apps"><div class="adm-metric-heading"><span>应用总数</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5 M3 8v10l9 5 9-5V8 M12 13v10"/></svg></div><div class="adm-metric-value" id="adm-stat-apps">—</div><p>平台已部署微应用</p></article><article class="adm-metric adm-metric--running"><div class="adm-metric-heading"><span>运行中</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 5 12 7-12 7V5"/></svg></div><div class="adm-metric-value" id="adm-stat-running">—</div><p>当前运行的微应用</p></article><article class="adm-metric adm-metric--logs"><div class="adm-metric-heading"><span>日志条目</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5v18h14V3h-3 M9 3h6v4H9z M8 12h8 M8 16h8"/></svg></div><div class="adm-metric-value" id="adm-stat-logs">—</div><p>数据库中的日志记录</p></article></div>
-                <div class="adm-resources">
-                    <article class="adm-panel" id="adm-disk-card"><div class="adm-panel-heading"><h3>磁盘空间</h3><span>存储资源</span></div><div class="adm-resource-value" id="adm-stat-disk">—</div><div class="adm-disk-track"><div id="adm-disk-fill"></div></div><p class="adm-resource-detail" id="adm-disk-detail">等待加载磁盘信息</p></article>
-                    <article class="adm-panel" id="adm-uptime-card"><div class="adm-panel-heading"><h3>平台运行时间</h3><span>本次启动</span></div><div class="adm-resource-value adm-uptime" id="adm-stat-uptime">—</div><p class="adm-resource-detail" id="adm-started">等待加载启动信息</p></article>
+                <div class="page-header adm-header">
+                    <div><h1>管理仪表盘</h1><p class="page-desc" id="adm-started">等待加载</p></div>
+                    <div class="adm-refresh"><span id="adm-updated" role="status">等待加载</span>
+                        <button type="button" class="btn btn-sm" id="adm-refresh-button">↻ 刷新数据</button></div>
                 </div>
-                <div class="adm-panel adm-audit">
-                    <div class="adm-panel-heading"><h3>微应用健康告警</h3><span id="adm-health-summary"></span></div>
-                    <pre id="adm-health-events">正在加载…</pre>
+                <div class="adm-metrics">
+                    <article class="adm-metric adm-metric--running"><div class="adm-metric-heading">运行中 / 总应用</div><div class="adm-metric-value" id="adm-stat-running">—</div></article>
+                    <article class="adm-metric adm-metric--alerts" id="adm-alert-card"><div class="adm-metric-heading">当前巡检异常</div><div class="adm-metric-value" id="adm-stat-unhealthy">—</div></article>
+                    <article class="adm-metric adm-metric--apps"><div class="adm-metric-heading">在线会话</div><div class="adm-metric-value" id="adm-stat-sessions">—</div></article>
+                    <article class="adm-metric"><div class="adm-metric-heading">磁盘使用率</div><div class="adm-metric-value" id="adm-stat-disk">—</div></article>
                 </div>
-                <div class="adm-panel adm-audit"><div class="adm-panel-heading"><h3>最近审计日志</h3><span>最近操作记录</span></div><pre id="adm-recent-audit"><code>正在加载...</code></pre></div>
+                <div class="adm-panel adm-dashboard-section">
+                    <div class="adm-panel-heading"><h3>待处理的微应用告警</h3><span id="adm-health-summary"></span></div>
+                    <div class="table-container"><table class="data-table">
+                        <thead><tr><th>应用</th><th>最近巡检</th><th>自动重启</th><th>操作</th></tr></thead>
+                        <tbody id="adm-health-current"></tbody>
+                    </table></div>
+                </div>
+                <div class="adm-panel adm-dashboard-section">
+                    <div class="adm-panel-heading"><h3>服务器资源</h3><button type="button" class="btn btn-sm" onclick="navigate('admin-memory')">系统性能统计</button></div>
+                    <div id="adm-resource-meters" class="adm-resource-meters"></div>
+                </div>
+                <div class="adm-panel adm-dashboard-section">
+                    <div class="adm-panel-heading"><h3>平台数据库备份</h3><span id="adm-backup-status"></span></div>
+                    <form id="scheduled-backup-form" class="security-policy-grid">
+                        <label><input name="enabled" type="checkbox"> 启用每天备份</label>
+                        <label>执行时间（北京时间，小时）<input name="hour" type="number" min="0" max="23" required></label>
+                        <label>保留天数<input name="retention_days" type="number" min="1" max="90" required></label>
+                        <div class="security-policy-actions"><button type="submit" class="btn btn-primary" id="btn-save-backup-plan" disabled>保存备份计划</button></div>
+                    </form>
+                    <p class="security-policy-status" id="scheduled-backup-message" role="status"></p>
+                </div>
+                <div class="adm-panel adm-dashboard-section">
+                    <div class="adm-panel-heading"><h3>近期巡检事件</h3></div>
+                    <div class="table-container"><table class="data-table">
+                        <thead><tr><th>时间</th><th>微应用</th><th>事件</th></tr></thead>
+                        <tbody id="adm-health-events"></tbody>
+                    </table></div>
+                </div>
+                <div class="adm-panel adm-dashboard-section">
+                    <div class="adm-panel-heading"><h3>最近审计</h3><button type="button" class="btn btn-sm" id="adm-open-audit">查看全部审计</button></div>
+                    <div class="table-container"><table class="data-table">
+                        <thead><tr><th>时间</th><th>账号</th><th>来源 IP</th><th>操作</th><th>结果</th></tr></thead>
+                        <tbody id="adm-recent-audit"></tbody>
+                    </table></div>
+                </div>
             </section>
 
             <section class="page" id="page-admin-upgrade">
@@ -466,6 +528,10 @@
                         <button class="btn btn-sm" id="btn-refresh-memory">↻ 刷新</button>
                     </div>
                 </div>
+                <section class="adm-panel adm-dashboard-section">
+                    <div class="adm-panel-heading"><h3>最近 24 小时资源趋势</h3><span>每 30 分钟平均值</span></div>
+                    <div id="performance-history"></div>
+                </section>
                 <div id="memory-stats-content"><p style="color:var(--text-muted);">加载中...</p></div>
             </section>
 

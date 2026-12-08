@@ -5,3 +5,4 @@ from app.models.task import ScheduledTask
 from app.models.upgrade import PlatformUpgrade
 from app.models.auth_session import AuthSession, AccountLoginSecurity, IpLoginWindow
 from app.models.managed_api import ManagedApiGrant
+from app.models.operations_history import ScheduledRun, PerformanceSample, HealthAcknowledgement

@@ -5,9 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import get_db, to_cst
 from app.models.user import User
 from app.models.task import ScheduledTask
+from app.models.operations_history import ScheduledRun
 from app.models.app import MicroApp
 from app.services.auth import get_current_user, require_permission, require_password_changed
 
@@ -108,6 +109,23 @@ def list_tasks(
         query = query.filter(ScheduledTask.owner_id == user.id)
     items = query.order_by(ScheduledTask.id.desc()).all()
     return {"total": len(items), "items": [t.to_dict() for t in items]}
+
+
+@router.get("/{task_id}/runs")
+def list_task_runs(
+    task_id: int, db: Session = Depends(get_db),
+    user: User = Depends(require_permission("upload_app")),
+    _auth: User = Depends(require_password_changed),
+):
+    task = _get_task_or_404(task_id, db)
+    _check_task_owner(user, task)
+    runs = db.query(ScheduledRun).filter_by(task_id=task.id).order_by(ScheduledRun.id.desc()).limit(50).all()
+    return {"items": [{
+        "started_at": to_cst(run.started_at).isoformat(),
+        "finished_at": to_cst(run.finished_at).isoformat() if run.finished_at else None,
+        "duration_seconds": max(0, int((run.finished_at - run.started_at).total_seconds())) if run.finished_at else None,
+        "status": run.status, "detail": run.detail,
+    } for run in runs]}
 
 
 @router.post("", status_code=201)

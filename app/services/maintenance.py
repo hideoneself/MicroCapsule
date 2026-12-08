@@ -10,6 +10,9 @@ from app.database import SessionLocal, utcnow
 from app.models.app import MicroApp, AppLog
 from app.models.auth_session import AuthSession
 from app.models.managed_api import ManagedApiAudit
+from app.models.operations_history import ScheduledRun
+from app.services.performance_history import record_performance_sample
+from app.services.scheduled_backup import poll_backup
 from app.services.operations import directory_bytes, serialized_app
 from app.services.app_presentation import public_runtime_error
 from app.services.app_audit import audit_app
@@ -161,6 +164,19 @@ def poll():
                 ManagedApiAudit.id.in_([item[0] for item in audit_ids])
             ).delete(synchronize_session=False)
             db.commit()
+        old_runs = db.query(ScheduledRun.id).filter(
+            ScheduledRun.finished_at < cutoff
+        ).limit(1000).all()
+        if old_runs:
+            db.query(ScheduledRun).filter(ScheduledRun.id.in_([row[0] for row in old_runs])).delete(
+                synchronize_session=False,
+            )
+            db.commit()
+        try:
+            record_performance_sample(db)
+        except Exception:
+            db.rollback()
+            logger.warning("Performance sample failed code=sample_failed")
         # Authentication cleanup owns its transaction and contains failures so
         # archive/log cleanup below continues even when the database prune fails.
         maintain_authentication_state(db)
@@ -171,6 +187,7 @@ def poll():
             path.unlink(missing_ok=True)
     from app.main import _cleanup_old_logs
     _cleanup_old_logs()
+    poll_backup()
 
 
 def _loop():

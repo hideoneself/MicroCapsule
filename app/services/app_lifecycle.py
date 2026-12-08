@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 import socket
 import threading
 import time
@@ -52,6 +53,10 @@ def _podman(runtime=None):
         return runtime
     if not getattr(settings, "containers_enabled", True):
         raise SandboxError("OCI container runtime is disabled")
+    worker_socket = os.getenv("MICROCAPSULE_OCI_WORKER_SOCKET")
+    if worker_socket:
+        from app.services.podman_bridge import PodmanBridge
+        return PodmanBridge(worker_socket)
     return PodmanRuntime(binary=getattr(settings, "container_binary", "/usr/bin/podman"))
 
 

@@ -1,0 +1,26 @@
+[Unit]
+Description=MicroCapsule rootless OCI worker
+After=local-fs.target
+Before=microcapsule.service
+
+[Service]
+User=micro
+Group=micro
+WorkingDirectory=/opt/microcapsule/current
+Environment=MICROCAPSULE_CONFIG_FILE=/opt/microcapsule/data/config.ini
+Environment=XDG_RUNTIME_DIR=/run/microcapsule-oci
+Environment=XDG_DATA_HOME=/var/lib/microcapsule-oci
+Environment=PYTHONDONTWRITEBYTECODE=1
+RuntimeDirectory=microcapsule-oci
+RuntimeDirectoryMode=0700
+StateDirectory=microcapsule-oci
+StateDirectoryMode=0700
+UMask=0077
+AppArmorProfile=microcapsule
+Delegate=cpu memory pids
+DelegateSubgroup=worker
+ExecStart=/opt/microcapsule/venv/bin/python -m app.services.podman_bridge /run/microcapsule-oci/worker.sock
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

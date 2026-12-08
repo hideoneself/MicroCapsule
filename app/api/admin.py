@@ -9,12 +9,16 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile, Request
 from pydantic import BaseModel, Field, ValidationError, model_validator
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.database import get_db
-from app.config import persist_login_access_rules, persist_registration_setting, persist_security_policy, security_policy_values, settings
+from app.database import get_db, utcnow
+from app.config import persist_backup_settings, persist_login_access_rules, persist_registration_setting, persist_security_policy, security_policy_values, settings
 from app.services.log_presentation import admin_audit_line, admin_audit_text, public_log_text
 from app.services.system_cpu import system_cpu
+from app.services.performance_history import performance_history, system_memory_stats
+from app.services.scheduled_backup import backup_status
+from app.models.operations_history import HealthAcknowledgement
 import os, glob, stat
 from app.models.user import User
 from app.models.app import MicroApp, AppAccessGrant, AppLaunchTicket
@@ -337,7 +341,7 @@ def list_users(
         .limit(page_size)
         .all()
     )
-    return {"total": total, "items": [u.to_dict() for u in items]}
+    return {"total": total, "items": [{**u.to_dict(), "last_login_at": _session_utc_iso(u.last_login_at)} for u in items]}
 
 
 @router.post("/users", status_code=201)
@@ -783,17 +787,16 @@ def get_system_stats(
     except Exception:
         uptime_str = "N/A"
 
-    # 最近审计日志（最近5条）
-    recent_audit = []
-    try:
-        from app.log_utils import today_str
-        audit_path = os.path.join(settings.logs_dir, f"audit.{today_str()}.log")
-        if os.path.exists(audit_path):
-            with open(audit_path, "r", encoding="utf-8", errors="replace") as f:
-                lines = f.readlines()
-                recent_audit = [admin_audit_line(line.strip()) for line in lines[-5:]]
-    except Exception:
-        pass
+    from app.log_utils import tail_dated_logs
+    recent_audit = [admin_audit_line(line) for line in reversed(tail_dated_logs(settings.logs_dir, "audit", 8))]
+
+    now = utcnow()
+    online_sessions = db.query(AuthSession).join(User, User.id == AuthSession.user_id).filter(
+        AuthSession.revoked_at.is_(None), AuthSession.expires_at > now,
+        AuthSession.last_seen_at > now - datetime.timedelta(seconds=settings.session_idle_seconds),
+        AuthSession.created_at > now - datetime.timedelta(seconds=settings.session_lifetime_seconds),
+        AuthSession.password_version == User.password_version,
+    ).count()
 
     health_events = db.query(AppLog).filter(
         AppLog.log_type == "system", AppLog.message.in_(tuple(HEALTH_EVENTS.values()))
@@ -806,7 +809,16 @@ def get_system_stats(
         for microapp in monitored:
             health = app_health_monitor.status(microapp)
             if health and health["state"] == "unhealthy":
-                unhealthy_apps.append({"app_id": microapp.app_id, "name": microapp.name})
+                alert = db.query(AppLog).filter_by(
+                    app_id=microapp.app_id, log_type="system", message=HEALTH_EVENTS["failed"],
+                ).order_by(AppLog.id.desc()).first()
+                acknowledgement = db.get(HealthAcknowledgement, alert.id) if alert else None
+                unhealthy_apps.append({
+                    "app_id": microapp.app_id, "name": microapp.name,
+                    "checked_at": health.get("checked_at"),
+                    "alert_id": alert.id if alert else None, "acknowledged": acknowledgement is not None,
+                    "restart_count": microapp.restart_count, "restart_limit": microapp.restart_limit,
+                })
 
     # 启动时间点
     started_at = ""
@@ -823,6 +835,10 @@ def get_system_stats(
         "total_apps": total_apps,
         "running_apps": running_apps,
         "total_logs": total_logs,
+        "online_sessions": online_sessions,
+        "backup_status": backup_status(),
+        "system_memory": system_memory_stats(),
+        "cpu_percent": system_cpu.sample(),
         "disk_usage": disk_usage,
         "uptime": uptime_str,
         "started_at": started_at,
@@ -830,6 +846,67 @@ def get_system_stats(
         "unhealthy_apps": unhealthy_apps,
         "health_events": [event.to_dict() for event in health_events],
     }
+
+
+class ScheduledBackupSetting(BaseModel):
+    model_config = {"strict": True, "extra": "forbid"}
+    enabled: bool
+    hour: int = Field(ge=0, le=23)
+    retention_days: int = Field(ge=1, le=90)
+
+
+@router.get("/scheduled-backup")
+def get_scheduled_backup(
+    _user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    return {"enabled": settings.scheduled_backup_enabled, "hour": settings.scheduled_backup_hour,
+            "retention_days": settings.backup_retention_days, "status": backup_status()}
+
+
+@router.put("/scheduled-backup")
+def update_scheduled_backup(
+    body: ScheduledBackupSetting,
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    try:
+        persist_backup_settings(body.enabled, body.hour, body.retention_days, settings)
+    except (OSError, RuntimeError):
+        raise HTTPException(500, "备份计划保存失败") from None
+    audit_logger.info("actor=%s action=scheduled_backup_setting result=success", user.id)
+    return body
+
+
+@router.get("/performance-history")
+def get_performance_history(
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    return {"items": performance_history(db)}
+
+
+@router.post("/health-alerts/{alert_id}/acknowledge")
+def acknowledge_health_alert(
+    alert_id: int, db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    from app.models.app import AppLog
+
+    event = db.get(AppLog, alert_id)
+    if event is None or event.log_type != "system" or event.message != HEALTH_EVENTS["failed"]:
+        raise HTTPException(404, "健康告警不存在")
+    if db.get(HealthAcknowledgement, alert_id) is None:
+        db.add(HealthAcknowledgement(alert_id=alert_id, user_id=user.id, acknowledged_at=utcnow()))
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            if db.get(HealthAcknowledgement, alert_id) is None:
+                raise HTTPException(404, "健康告警不存在") from None
+    return {"acknowledged": True}
 
 
 @router.get("/system-performance")
@@ -841,19 +918,6 @@ def get_memory_stats(
 ):
     """系统 CPU 和内存，以及平台和各微应用内存（仅管理员）。"""
     from app.models.app import MicroApp
-
-    # 系统内存（/proc/meminfo，KB → MB）
-    system = {"total_mb": 0, "available_mb": 0, "used_mb": 0}
-    try:
-        with open("/proc/meminfo", "r") as f:
-            for line in f:
-                if line.startswith("MemTotal:"):
-                    system["total_mb"] = int(line.split()[1]) // 1024
-                elif line.startswith("MemAvailable:"):
-                    system["available_mb"] = int(line.split()[1]) // 1024
-        system["used_mb"] = system["total_mb"] - system["available_mb"]
-    except OSError:
-        pass
 
     # 平台自身进程
     platform_rss_mb = _proc_rss_kb(os.getpid()) // 1024
@@ -878,7 +942,7 @@ def get_memory_stats(
         })
 
     return {
-        "system": {**system, "cpu_percent": system_cpu.sample()},
+        "system": {**system_memory_stats(), "cpu_percent": system_cpu.sample()},
         "platform": {"rss_mb": platform_rss_mb},
         "apps": apps,
     }

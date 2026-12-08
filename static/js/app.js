@@ -663,6 +663,13 @@
             editor.value = '';
             delete editor.dataset.appId;
         }
+        const policy = document.getElementById('app-policy-panel');
+        policy.hidden = true;
+        for (const id of ['policy-health-path','policy-restart-limit','policy-max-memory-mb',
+                          'policy-max-disk-mb','policy-max-cpu-time']) document.getElementById(id).value = '';
+        document.getElementById('app-policy-status').textContent = '';
+        document.getElementById('app-policy-form').onsubmit = null;
+        document.getElementById('btn-check-app-health').onclick = null;
         for (const id of ['env-status','config-status']) document.getElementById(id).textContent = '';
         for (const id of ['btn-load-env','btn-save-env','btn-load-config','btn-save-config'])
             document.getElementById(id).onclick = null;
@@ -673,17 +680,21 @@
 
     function invalidateView() {
         state.navigationGeneration++;
+        if (typeof stopAdminDashboard === "function") stopAdminDashboard();
         for (const child of pendingLaunchWindows) child.close();
         pendingLaunchWindows.clear();
         clearDetail();
         DOM.recentApps.textContent = '';
         for (const node of [DOM.statApps, DOM.statRunning, DOM.statUsers, DOM.statLogs]) node.textContent = '—';
+        $('#task-run-panel').hidden = true;
+        $('#task-run-items').textContent = '';
         adminUsersData = [];
         DOM.adminUsersTable.textContent = '';
         _logDataCache = null;
         for (const id of ['platform-log-output','log-file-info','platform-log-select','memory-stats-content',
-                          'adm-recent-audit','adm-health-summary','adm-health-events',
-                          'managed-api-endpoint','managed-api-grants','managed-api-audit','managed-api-status']) document.getElementById(id).textContent = '';
+                          'adm-recent-audit','adm-health-summary','adm-health-current','adm-health-events','adm-resource-meters',
+                          'adm-backup-status','scheduled-backup-message','performance-history',
+                          'managed-api-endpoint','managed-api-grants','managed-api-audit','managed-api-status','managed-api-preview']) document.getElementById(id).textContent = '';
         document.getElementById('managed-api-grant-form')?.reset?.();
         document.getElementById('platform-log-select').onchange = null;
         document.getElementById('platform-log-history').checked = false;
@@ -754,13 +765,15 @@
                 loadUploadHistory();
                 break;
             case "admin-dashboard":
-                loadAdminDashboard();
+                loadScheduledBackup();
+                startAdminDashboard();
                 break;
             case "admin-users":
                 loadAdminUsers();
                 break;
             case "admin-managed-apis":
                 loadManagedApis();
+                loadManagedUsers();
                 break;
             case "admin-security":
                 loadSecurityPolicy();
@@ -778,6 +791,7 @@
                 loadPlatformLogs();
                 break;
             case "admin-memory":
+                loadPerformanceHistory();
                 loadMemoryStats();
                 startMemoryAutoRefresh();
                 break;
@@ -1009,67 +1023,186 @@
     }
 
 
+    let adminDashboardTimer;
+    let adminDashboardRequest;
+
+    function stopAdminDashboard() {
+        clearInterval(adminDashboardTimer);
+        adminDashboardTimer = null;
+        adminDashboardRequest?.abort();
+        adminDashboardRequest = null;
+    }
+
+    function startAdminDashboard() {
+        if (state.user?.role !== 'admin' || adminDashboardTimer) return;
+        loadAdminDashboard();
+        adminDashboardTimer = setInterval(loadAdminDashboard, 15000);
+    }
+
+    function dashboardPercent(value) {
+        return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100
+            ? value : null;
+    }
+
+    function dashboardMetric(label, value, detail = '') {
+        const reading = dashboardPercent(value);
+        return '<div><div class="adm-panel-heading"><strong>' + label + '</strong><span>'
+            + (reading === null ? '暂无数据' : reading.toFixed(1) + '%') + '</span></div>'
+            + '<progress max="100"' + (reading === null ? ' value="0" aria-valuetext="暂无数据"' : ' value="' + reading + '"')
+            + ' aria-label="' + label + '"></progress>'
+            + (detail ? '<p class="adm-resource-detail">' + escapeHtml(detail) + '</p>' : '') + '</div>';
+    }
+
+    function dashboardRows(rows, columns, empty) {
+        return rows.join('') || '<tr><td colspan="' + columns + '">' + empty + '</td></tr>';
+    }
+
+    function dashboardCells(values) {
+        return values.map(value => '<td>' + escapeHtml(value) + '</td>').join('');
+    }
+
+    function dashboardAuditRow(line) {
+        const login = /^\[([^\]]+)\] 登录(成功|失败) \| 账号: (\S+) \| 来源 IP: (\S+)$/.exec(line);
+        if (login) return [login[1], login[3], login[4], '登录', login[2]];
+        const generic = /^\[([^\]]+)\] (.+)$/.exec(line);
+        return [generic ? generic[1] : '—', '—', '—', generic ? generic[2] : line, '—'];
+    }
+
     async function loadAdminDashboard() {
         const isCurrent = currentView();
-        if (!isCurrent() || state.user.role !== "admin") return;
+        if (!isCurrent() || state.user.role !== 'admin' || state.currentPage !== 'admin-dashboard' || adminDashboardRequest) return;
+        const request = new AbortController();
+        adminDashboardRequest = request;
+        const deadline = setTimeout(() => request.abort(), 10000);
+        const status = $('#adm-updated');
         try {
-            var res = await api("GET", "/admin/stats");
+            const data = await api('GET', '/admin/stats', null, request.signal);
+            if (!isCurrent() || request.signal.aborted) return;
+            const alerts = data.unhealthy_apps || [];
+            $('#adm-stat-running').textContent = `${data.running_apps ?? '—'} / ${data.total_apps ?? '—'}`;
+            $('#adm-stat-unhealthy').textContent = alerts.length;
+            $('#adm-alert-card').classList.toggle('has-alerts', alerts.length > 0);
+            $('#adm-stat-sessions').textContent = data.online_sessions ?? '—';
+            const disk = data.disk_usage || {};
+            const diskPercent = dashboardPercent(disk.usage_pct);
+            $('#adm-stat-disk').textContent = diskPercent === null ? '—' : diskPercent + '%';
+            $('#adm-started').textContent = data.uptime ? '系统已运行 ' + data.uptime : '运行时间暂不可用';
+            $('#adm-health-summary').textContent = alerts.length ? alerts.length + ' 个异常' : '';
+            $('#adm-health-current').innerHTML = dashboardRows(alerts.map(app =>
+                '<tr>' + dashboardCells([
+                    app.name + ' (' + app.app_id + ')', formatHealthTime(app.checked_at),
+                    app.restart_limit ? '已尝试 ' + app.restart_count + ' / ' + app.restart_limit : '只告警',
+                ]) + '<td><button type="button" class="btn btn-sm" data-action="detail" data-appid="'
+                + escapeHtml(app.app_id) + '">应用详情</button>'
+                + (app.acknowledged ? ' <span class="badge">已确认</span>' : app.alert_id
+                    ? ' <button type="button" class="btn btn-sm" data-action="ack-health" data-uid="'
+                        + escapeHtml(app.alert_id) + '">确认告警</button>' : '')
+                + '</td></tr>'), 4, '当前没有巡检告警');
+            const backup = data.backup_status || {};
+            $('#adm-backup-status').textContent = backup.day
+                ? backup.day + ' · ' + (backup.state === 'verified' ? '恢复校验通过' : '备份失败')
+                : '暂无备份记录';
+            $('#adm-health-events').innerHTML = dashboardRows((data.health_events || []).map(event =>
+                '<tr>' + dashboardCells([formatHealthTime(event.created_at), event.app_id, event.message]) + '</tr>'),
+                3, '暂无巡检事件');
+            $('#adm-recent-audit').innerHTML = dashboardRows((data.recent_audit || []).map(line =>
+                '<tr>' + dashboardCells(dashboardAuditRow(line)) + '</tr>'), 5, '暂无审计记录');
+            const memory = data.system_memory || {};
+            $('#adm-resource-meters').innerHTML = dashboardMetric('CPU 使用率', data.cpu_percent)
+                + dashboardMetric('内存使用率', memory.total_mb > 0 ? memory.used_mb / memory.total_mb * 100 : null,
+                    memory.total_mb > 0 ? fmtMemMB(memory.used_mb) + ' / ' + fmtMemMB(memory.total_mb) : '')
+                + dashboardMetric('磁盘使用率', diskPercent,
+                    diskPercent === null ? '' : disk.used_gb + ' GB / ' + disk.total_gb + ' GB');
+            status.dataset.lastSuccess = new Date().toLocaleTimeString('zh-CN', {hour12: false});
+            status.textContent = '更新于 ' + status.dataset.lastSuccess;
+        } catch (error) {
             if (!isCurrent()) return;
-            document.getElementById("adm-stat-users").textContent = res.total_users ?? "—";
-            document.getElementById("adm-stat-apps").textContent = res.total_apps ?? "—";
-            document.getElementById("adm-stat-running").textContent = res.running_apps ?? "—";
-            document.getElementById("adm-stat-logs").textContent = res.total_logs ?? "—";
+            status.textContent = status.dataset.lastSuccess
+                ? '刷新失败，上次成功于 ' + status.dataset.lastSuccess : '暂时无法获取数据';
+        } finally {
+            clearTimeout(deadline);
+            if (adminDashboardRequest === request) adminDashboardRequest = null;
+        }
+    }
 
-            // 磁盘使用率 + 进度条
-            var disk = res.disk_usage || {};
-            var diskEl = document.getElementById("adm-stat-disk");
-            var fillEl = document.getElementById("adm-disk-fill");
-            var cardEl = document.getElementById("adm-disk-card");
-            if (typeof disk.usage_pct === "number" && Number.isFinite(disk.usage_pct)) {
-                diskEl.textContent = disk.usage_pct + "%";
-                if (fillEl) {
-                    fillEl.style.width = Math.max(0, Math.min(100, disk.usage_pct)) + "%";
-                    fillEl.style.background = disk.usage_pct > 85 ? "var(--red-400)" : (disk.usage_pct > 70 ? "var(--orange-400)" : "var(--green-400)");
-                }
-                if (cardEl) cardEl.title = "已用 " + disk.used_gb + " GB / 共 " + disk.total_gb + " GB";
-            } else {
-                diskEl.textContent = "-";
-                if (fillEl) fillEl.style.width = "0%";
+    async function acknowledgeHealthAlert(button) {
+        if (state.currentPage !== 'admin-dashboard' || state.user?.role !== 'admin') return;
+        const isCurrent = currentView();
+        button.disabled = true;
+        try {
+            await api('POST', '/admin/health-alerts/' + encodeURIComponent(button.dataset.uid) + '/acknowledge');
+            if (isCurrent()) {
+                button.textContent = '已确认';
+                loadAdminDashboard();
             }
-
-            document.getElementById("adm-disk-detail").textContent = disk.used_gb != null && disk.total_gb != null ? "已用 " + disk.used_gb + " GB / 总容量 " + disk.total_gb + " GB" : "磁盘信息暂不可用";
-
-            // 运行时间 + 启动时间点
-            var uptimeEl = document.getElementById("adm-stat-uptime");
-            var uptimeCard = document.getElementById("adm-uptime-card");
-            uptimeEl.textContent = res.uptime || "-";
-            if (uptimeCard && res.started_at) {
-                uptimeCard.title = "启动时间点: " + res.started_at;
+        } catch (error) {
+            if (isCurrent()) {
+                button.disabled = false;
+                toast(error.message, 'error');
             }
+        }
+    }
 
-            document.getElementById("adm-started").textContent = res.started_at ? "启动于 " + res.started_at : "启动时间暂不可用";
-            document.getElementById("adm-updated").textContent = "更新于 " + new Date().toLocaleTimeString("zh-CN", { hour12: false });
-
-            const unhealthy = res.unhealthy_apps || [];
-            const events = res.health_events || [];
-            document.getElementById("adm-health-summary").textContent =
-                unhealthy.length ? unhealthy.length + " 个应用异常" : "当前无健康告警";
-            const currentAlerts = unhealthy.map(app => "当前异常 · " + app.name + " (" + app.app_id + ")");
-            const recentEvents = events.map(event =>
-                formatHealthTime(event.created_at) + " · " + event.app_id + " · " + event.message);
-            document.getElementById("adm-health-events").textContent =
-                [...currentAlerts, ...recentEvents].join("\n") || "暂无健康告警记录";
-
-            // 最近审计日志
-            var auditEl = document.getElementById("adm-recent-audit");
-            if (auditEl && res.recent_audit && res.recent_audit.length > 0) {
-                auditEl.innerHTML = "<code>" + res.recent_audit.map(function(l) { return escapeHtml(l); }).join("\n") + "</code>";
-            } else if (auditEl) {
-                auditEl.innerHTML = "<code>暂无审计日志</code>";
-            }
-        } catch (err) {
+    async function loadScheduledBackup() {
+        if (state.user?.role !== 'admin' || state.currentPage !== 'admin-dashboard') return;
+        const isCurrent = currentView();
+        const form = $('#scheduled-backup-form');
+        const save = $('#btn-save-backup-plan');
+        save.disabled = true;
+        try {
+            const data = await api('GET', '/admin/scheduled-backup');
             if (!isCurrent()) return;
-            toast(err.message, "error");
+            form.elements.namedItem('enabled').checked = data.enabled;
+            form.elements.namedItem('hour').value = data.hour;
+            form.elements.namedItem('retention_days').value = data.retention_days;
+            save.disabled = false;
+        } catch (error) {
+            if (isCurrent()) $('#scheduled-backup-message').textContent = error.message;
+        }
+    }
+
+    async function saveScheduledBackup(event) {
+        event.preventDefault();
+        if (state.user?.role !== 'admin' || state.currentPage !== 'admin-dashboard') return;
+        const isCurrent = currentView();
+        const fields = event.currentTarget.elements;
+        const save = $('#btn-save-backup-plan');
+        if (save.disabled) return;
+        save.disabled = true;
+        try {
+            await api('PUT', '/admin/scheduled-backup', {
+                enabled:fields.namedItem('enabled').checked, hour:Number(fields.namedItem('hour').value),
+                retention_days:Number(fields.namedItem('retention_days').value),
+            });
+            if (isCurrent()) $('#scheduled-backup-message').textContent = '备份计划已保存';
+        } catch (error) {
+            if (isCurrent()) $('#scheduled-backup-message').textContent = error.message;
+        } finally {
+            if (isCurrent()) save.disabled = false;
+        }
+    }
+
+    async function loadPerformanceHistory() {
+        if (state.user?.role !== 'admin' || state.currentPage !== 'admin-memory') return;
+        const isCurrent = currentView();
+        const panel = $('#performance-history');
+        panel.textContent = '正在加载…';
+        try {
+            const {items} = await api('GET', '/admin/performance-history');
+            if (!isCurrent()) return;
+            if (!items.some(item => item.cpu != null || item.memory != null)) {
+                panel.textContent = '暂无样本，平台将每分钟采样';
+                return;
+            }
+            panel.innerHTML = [['cpu', 'CPU'], ['memory', '内存']].map(([metric, label]) =>
+                '<div class="performance-trend"><strong>' + label + '</strong><div class="performance-trend-bars">'
+                + items.map(item => {
+                    const value = dashboardPercent(item[metric]);
+                    const title = formatHealthTime(item.start) + ' · ' + (value === null ? '无数据' : value + '%');
+                    return '<span title="' + escapeHtml(title) + '" style="--sample:' + (value === null ? 0 : value) + '%"></span>';
+                }).join('') + '</div></div>').join('');
+        } catch (error) {
+            if (isCurrent()) panel.textContent = error.message;
         }
     }
 
@@ -1153,7 +1286,12 @@
         const statusCls = { running: "badge-running", stopped: "badge-stopped", error: "badge-error" };
         const rows = items.map(app => {
             const visibleStatus = app.can_manage ? app.status : (app.status === "running" ? "running" : "stopped");
-            return '<tr><td><strong>' + escapeHtml(app.name) + '</strong><code>' + escapeHtml(app.app_id) + '</code></td>'
+            const name = escapeHtml(app.name);
+            const nameCell = app.status === "running"
+                ? '<button type="button" class="market-app-name" data-action="visit" data-appid="'
+                    + escapeHtml(app.app_id) + '">' + name + '</button>'
+                : '<strong>' + name + '</strong>';
+            return '<tr><td>' + nameCell + '<code>' + escapeHtml(app.app_id) + '</code></td>'
                 + '<td>v' + escapeHtml(app.version) + '</td>'
                 + '<td><span class="badge ' + (statusCls[visibleStatus] || "badge-stopped") + '">'
                 + escapeHtml(statusLabels[visibleStatus] || visibleStatus) + '</span></td>'
@@ -1214,6 +1352,75 @@
             `<span class="runtime-health" data-health="${health}"><i class="runtime-dot" aria-hidden="true"></i>${label}</span>` + lastCheck + identityHtml;
     }
 
+    function configureAppPolicy(app) {
+        const panel = $('#app-policy-panel');
+        panel.hidden = app.can_manage !== true || app.runtime_backend !== 'native' || app.runtime_type !== 'python';
+        if (panel.hidden) return;
+
+        const fields = {
+            health_path: $('#policy-health-path'),
+            restart_limit: $('#policy-restart-limit'),
+            max_memory_mb: $('#policy-max-memory-mb'),
+            max_disk_mb: $('#policy-max-disk-mb'),
+            max_cpu_time_s: $('#policy-max-cpu-time'),
+        };
+        const locked = ['running', 'stopping'].includes(app.status);
+        const service = app.execution_mode === 'service';
+        const form = $('#app-policy-form');
+        const save = $('#btn-save-app-policy');
+        const check = $('#btn-check-app-health');
+        const status = $('#app-policy-status');
+        const isCurrent = currentView();
+        const path = '/apps/' + encodeURIComponent(app.app_id);
+
+        $('#policy-cpu-field').hidden = service;
+        $('#app-policy-hint').textContent = locked
+            ? '修改策略前请先停止微应用。立即检查只探测一次。'
+            : '自动重启上限为 0 时仅告警。保存后可重新启动应用。';
+        status.textContent = '';
+        for (const [field, input] of Object.entries(fields)) {
+            input.value = app[field] ?? '';
+            input.disabled = locked || (service && field === 'max_cpu_time_s')
+                || (!service && (field === 'restart_limit' || field === 'health_path'));
+        }
+
+        save.disabled = locked;
+        check.disabled = app.status !== 'running' || !service || !app.health_path;
+        form.onsubmit = async event => {
+            event.preventDefault();
+            if (!isCurrent() || save.disabled) return;
+            save.disabled = true;
+            status.textContent = '正在保存…';
+            const data = Object.fromEntries(Object.entries(fields).filter(([, input]) => !input.disabled)
+                .map(([field, input]) => [field, field === 'health_path' ? input.value.trim() : Number(input.value)]));
+            try {
+                await api('PUT', path + '/policy', data);
+                if (!isCurrent()) return;
+                await loadDetail(app.app_id);
+                if (isCurrent()) status.textContent = '运行策略已保存';
+            } catch (error) {
+                if (isCurrent() && !detailFailed(isCurrent, error)) {
+                    status.textContent = error.message;
+                    save.disabled = false;
+                }
+            }
+        };
+        check.onclick = async () => {
+            if (!isCurrent() || check.disabled) return;
+            check.disabled = true;
+            status.textContent = '正在检查…';
+            try {
+                const data = await api('POST', path + '/health-check');
+                if (isCurrent()) status.textContent = (data.healthy ? '检查通过' : '检查未通过')
+                    + ' · ' + formatHealthTime(data.checked_at);
+            } catch (error) {
+                if (isCurrent() && !detailFailed(isCurrent, error)) status.textContent = error.message;
+            } finally {
+                if (isCurrent()) check.disabled = false;
+            }
+        };
+    }
+
     async function loadDetail(appId) {
         const isCurrent = currentView();
         try {
@@ -1259,9 +1466,13 @@
                 } else {
                     actions.push(button('start', '▶ 启动', 'btn-primary'));
                 }
+                if (canAdminister && app.status === 'stopped' && app.previous_version) {
+                    actions.push(button('rollback-app', '回滚到 v' + escapeHtml(app.previous_version)));
+                }
                 if (canAdminister) actions.push(button('delete', '✕ 删除', 'btn-danger'));
             }
             DOM.detailActions.innerHTML = actions.join('');
+            configureAppPolicy(app);
             ['app-env-panel','app-config-panel','app-logs-panel','app-scan-panel'].forEach(function(id) {
                 const panel = document.getElementById(id);
                 if (panel) panel.classList.toggle('hidden', !canManage);
@@ -1281,6 +1492,25 @@
             if (!isCurrent()) return;
             navigate('market');
             toast(err.message, 'error');
+        }
+    }
+
+    async function rollbackMicroapp(appId, button) {
+        if (state.currentPage !== 'detail' || state.currentAppId !== appId) return;
+        if (!confirm('回滚会恢复上一版应用目录，应用将保持停止。数据库和平台保存的运行配置继续保留。继续？')) return;
+        const isCurrent = currentView();
+        button.disabled = true;
+        try {
+            const result = await api('POST', '/apps/' + encodeURIComponent(appId) + '/rollback');
+            if (isCurrent()) {
+                toast('已回滚到 v' + result.version, 'success');
+                loadDetail(appId);
+            }
+        } catch (error) {
+            if (isCurrent() && !detailFailed(isCurrent, error)) {
+                button.disabled = false;
+                toast(error.message, 'error');
+            }
         }
     }
 
@@ -1837,11 +2067,29 @@
 
     async function startUpload() {
         if (!uploadFile) return;
+        const file = uploadFile;
+        const isCurrent = currentView();
         const selectedRuntime = document.getElementById("upload-runtime-oci")?.checked ? "oci" : "python";
         if (uploadRuntimeChoice) uploadRuntimeChoice.disabled = true;
         try {
+            DOM.uploadStatus.textContent = "正在预检应用包…";
+            const preflight = await apiUpload('/apps/upload/preflight', file, pct => {
+                if (isCurrent()) DOM.uploadProgressBar.style.width = `${pct}%`;
+            }, {runtime_type:selectedRuntime});
+            if (!isCurrent() || uploadFile !== file) return;
+            const assetInfo = selectedRuntime === 'python'
+                ? '\n模板目录：' + (preflight.templates ? '有' : '无') + '；静态目录：'
+                    + (preflight.static ? '有' : '无') + '；离线 wheel：' + preflight.wheels + ' 个'
+                : '';
+            const upgrade = preflight.existing_version
+                ? '\n当前版本：' + preflight.existing_version + '。更新时应用会停止。' : '';
+            if (!confirm('预检通过：' + preflight.name + ' v' + preflight.version + assetInfo + upgrade + '\n继续安装？')) {
+                DOM.uploadStatus.textContent = '预检通过，已取消安装';
+                DOM.uploadCancelBtn.classList.add('hidden');
+                return;
+            }
             DOM.uploadStatus.textContent = "正在上传并准备运行环境...";
-           const res = await apiUpload("/apps/upload", uploadFile, (pct) => {
+           const res = await apiUpload("/apps/upload", file, (pct) => {
                DOM.uploadProgressBar.style.width = `${pct}%`;
                 if (DOM.uploadPercent) DOM.uploadPercent.textContent = `${pct}%`;
                 if (pct === 100) DOM.uploadStatus.textContent = "上传完成，正在校验并准备运行环境...";
@@ -1939,10 +2187,10 @@
             next.disabled = page * 50 >= res.total;
             document.getElementById('admin-users-page').textContent = page + ' / ' + Math.max(1, Math.ceil(res.total / 50));
             DOM.adminUsersTable.innerHTML = res.items.length ? res.items.map(renderUserRow).join('')
-                : '<tr><td colspan="7">未找到匹配的用户</td></tr>';
+                : '<tr><td colspan="8">未找到匹配的用户</td></tr>';
         } catch (err) {
             if (isCurrent() && version === adminUserRequest) DOM.adminUsersTable.innerHTML =
-                '<tr><td colspan="7">' + escapeHtml(err.message) + '</td></tr>';
+                '<tr><td colspan="8">' + escapeHtml(err.message) + '</td></tr>';
         }
     }
 
@@ -1961,6 +2209,7 @@
             + "<td>" + escapeHtml(u.display_name || "-") + "</td>"
             + "<td><span class=\"badge " + cls + "\">" + label + "</span></td>"
             + "<td>" + formatTime(u.created_at) + "</td>"
+            + "<td>" + (u.last_login_at ? formatTime(u.last_login_at) : "—") + "</td>"
             + "<td class=\"col-actions\" style=\"white-space:nowrap;\">"
             + (state.user?.id !== u.id
                 ? "<button class=\"btn btn-sm\" data-action=\"reset-pwd\" data-uid=\"" + u.id + "\" title=\"重置密码\">🔑 重置</button>"
@@ -2092,6 +2341,31 @@
         }
     }
 
+    let taskHistoryVersion = 0;
+
+    async function loadTaskRuns(taskId) {
+        if (state.currentPage !== 'tasks' || !['admin', 'developer'].includes(state.user?.role)) return;
+        const isCurrent = currentView();
+        const revision = ++taskHistoryVersion;
+        const table = $('#task-run-items');
+        $('#task-run-panel').hidden = false;
+        $('#task-run-title').textContent = '任务 #' + taskId + ' 的最近执行记录';
+        table.innerHTML = dashboardRows([], 5, '正在加载…');
+        try {
+            const data = await api('GET', '/tasks/' + encodeURIComponent(taskId) + '/runs');
+            if (!isCurrent() || revision !== taskHistoryVersion) return;
+            const labels = {running:'运行中', started:'启动成功', completed:'执行完成',
+                interrupted:'中断', failed:'失败'};
+            table.innerHTML = dashboardRows(data.items.map(run => '<tr>' + dashboardCells([
+                formatTime(run.started_at), run.finished_at ? formatTime(run.finished_at) : '—',
+                run.duration_seconds == null ? '—' : run.duration_seconds + ' 秒',
+                labels[run.status] || run.status, run.detail || '—',
+            ]) + '</tr>'), 5, '暂无执行记录');
+        } catch (error) {
+            if (isCurrent() && revision === taskHistoryVersion) table.textContent = error.message;
+        }
+    }
+
     function renderTaskRow(t) {
         var dowLabels = {
             "*": "\u6bcf\u5929",
@@ -2114,7 +2388,9 @@
 
         var actions = "";
         if (isOwner) {
-            actions = "<button class='btn btn-sm' onclick='editTask(" + t.id + ")' title='\u7f16\u8f91' style='font-size:13px;'>\u270f\ufe0f \u7f16\u8f91</button> "
+            actions = '<button type="button" class="btn btn-sm" data-action="task-runs" data-uid="'
+                + escapeHtml(t.id) + '">执行记录</button> '
+                + "<button class='btn btn-sm' onclick='editTask(" + t.id + ")' title='\u7f16\u8f91' style='font-size:13px;'>\u270f\ufe0f \u7f16\u8f91</button> "
                 + "<button class='btn btn-sm' onclick='toggleTask(" + t.id + ")' title='" + (t.enabled ? "\u7981\u7528" : "\u542f\u7528") + "' style='font-size:13px;'>" + (t.enabled ? "\u23f8" : "\u25b6") + "</button> "
                 + "<button class='btn btn-sm btn-danger' onclick='deleteTask(" + t.id + ")' style='font-size:13px;'>\u2716 \u5220\u9664</button>";
         }
@@ -2806,7 +3082,29 @@ function formatTime(iso) {
         }
     }
 
-    async function saveManagedGrant(event) {
+    let managedUserSearchVersion = 0;
+
+    async function loadManagedUsers() {
+        if (state.user?.role !== 'admin' || state.currentPage !== 'admin-managed-apis') return;
+        const revision = ++managedUserSearchVersion;
+        const isCurrent = currentView();
+        const select = $('#managed-api-user');
+        select.disabled = true;
+        try {
+            const keyword = $('#managed-user-search').value.trim();
+            const data = await api('GET', '/admin/users?page_size=25&keyword=' + encodeURIComponent(keyword));
+            if (!isCurrent() || revision !== managedUserSearchVersion) return;
+            select.innerHTML = '<option value="">选择用户</option>' + data.items.map(user =>
+                '<option value="' + escapeHtml(user.id) + '">' + escapeHtml(user.username)
+                + (user.display_name ? ' · ' + escapeHtml(user.display_name) : '') + '</option>').join('');
+        } catch (error) {
+            if (isCurrent() && revision === managedUserSearchVersion) $('#managed-api-status').textContent = error.message;
+        } finally {
+            if (isCurrent() && revision === managedUserSearchVersion) select.disabled = false;
+        }
+    }
+
+    async function saveManagedGrant(event, preview = false) {
         event.preventDefault();
         if (state.user?.role !== 'admin' || state.currentPage !== 'admin-managed-apis') return;
         const isCurrent = currentView();
@@ -2814,8 +3112,9 @@ function formatTime(iso) {
         const endpoint = currentManagedOperation();
         if (save.disabled || !endpoint) return;
         const scoped = endpoint.scope_mode === 'rows';
-        const fields = event.currentTarget.elements;
-        const value = key => fields.namedItem(key).value.trim();
+        const form = $('#managed-api-grant-form');
+        if (!form.reportValidity() || $('#managed-api-user').disabled) return;
+        const value = key => form.elements.namedItem(key).value.trim();
         const lines = key => value(key).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
         const filters = [];
         for (const line of scoped ? lines('filters') : []) {
@@ -2828,11 +3127,27 @@ function formatTime(iso) {
         }
         save.disabled = true;
         try {
-            await api('PUT', managedGrantPath(value('app_id'), value('operation'), value('user_id')), {
-                scope:scoped ? {table:value('table'), columns:lines('columns'), filters} : {},
-                valid_days:value('valid_days') ? Number(value('valid_days')) : null,
-            });
-            if (isCurrent()) await loadManagedApis('授权已保存');
+            const path = managedGrantPath(value('app_id'), value('operation'), value('user_id'));
+            const body = {scope:scoped ? {table:value('table'), columns:lines('columns'), filters} : {},
+                valid_days:value('valid_days') ? Number(value('valid_days')) : null};
+            const result = await api(preview ? 'POST' : 'PUT', path + (preview ? '/preview' : ''), body);
+            if (!isCurrent()) return;
+            if (preview) {
+                const range = result.scope.table
+                    ? [result.scope.table, result.scope.columns.join('、'),
+                        result.scope.filters.map(rule => rule.column + '=' + rule.value).join('、') || '无行过滤'].join(' · ')
+                    : '接口固定范围';
+                $('#managed-api-preview').textContent = [
+                    result.username + ' → ' + result.app_name + ' / ' + result.operation_label,
+                    range,
+                    result.valid_days ? '有效期 ' + result.valid_days + ' 天' : '长期有效',
+                    '校验通过。尚未保存授权，未读取业务数据。',
+                ].join('\n');
+                save.disabled = !currentManagedOperation();
+            } else {
+                $('#managed-api-preview').textContent = '';
+                await loadManagedApis('授权已保存');
+            }
         } catch (error) {
             if (isCurrent()) {
                 save.disabled = false;
@@ -3123,7 +3438,7 @@ function formatTime(iso) {
 
     // 系统性能统计手动刷新
     var btnMemory = document.getElementById("btn-refresh-memory");
-    if (btnMemory) btnMemory.addEventListener("click", loadMemoryStats);
+    if (btnMemory) btnMemory.addEventListener("click", () => { loadMemoryStats(); loadPerformanceHistory(); });
 
     // 系统管理分组展开/收起（无箭头，点击父项切换）
     var adminGroup = document.getElementById("nav-admin-group");
@@ -3170,16 +3485,27 @@ function formatTime(iso) {
     document.getElementById('admin-session-dialog').addEventListener('cancel', event => { event.preventDefault(); closeAdminSessionDialog(); });
     document.getElementById('managed-api-app').addEventListener('change', () => updateManagedApp());
     document.getElementById('managed-api-operation').addEventListener('change', updateManagedOperation);
+    $('#managed-user-search').addEventListener('change', loadManagedUsers);
+    $('#managed-api-grant-form').addEventListener('input', () => { $('#managed-api-preview').textContent = ''; });
+    $('#btn-preview-managed-grant').addEventListener('click', event => saveManagedGrant(event, true));
     document.getElementById('managed-api-grant-form').addEventListener('submit', saveManagedGrant);
     document.getElementById('registration-setting').addEventListener('change', () => changeRegistrationSetting(true));
     document.getElementById('security-policy-form').addEventListener('submit', saveSecurityPolicy);
     document.getElementById('btn-security-policy-reload').addEventListener('click', loadSecurityPolicy);
     document.getElementById('login-access-form').addEventListener('submit', editLoginAccess);
     document.getElementById('btn-login-access-reload').addEventListener('click', loadLoginAccess);
+    $('#scheduled-backup-form').addEventListener('submit', saveScheduledBackup);
+    $('#adm-refresh-button').addEventListener('click', loadAdminDashboard);
+    $('#adm-open-audit').addEventListener('click', () => {
+        document.querySelectorAll('.log-tab').forEach(tab => tab.classList.toggle('active', tab.dataset.logType === 'audit'));
+        navigate('admin-logs');
+    });
     window.addEventListener('pagehide', stopDashboardResources);
+    window.addEventListener('pagehide', stopAdminDashboard);
     window.addEventListener('pageshow', event => {
-        if (event.persisted && reconcileSession() && checkIdleDeadline() && dashboardIsCurrent(dashboardGeneration))
-            loadDashboard();
+        if (!event.persisted || !reconcileSession() || !checkIdleDeadline()) return;
+        if (dashboardIsCurrent(dashboardGeneration)) loadDashboard();
+        if (state.currentPage === 'admin-dashboard') startAdminDashboard();
     });
     window.addEventListener('storage', event => {
         if (event.key === null || event.key === 'token' || event.key === 'user' ||
@@ -3205,6 +3531,15 @@ function formatTime(iso) {
                 break;
             case "detail":
                 navigate("detail", { appId: appId });
+                break;
+            case "rollback-app":
+                rollbackMicroapp(appId, btn);
+                break;
+            case "ack-health":
+                acknowledgeHealthAlert(btn);
+                break;
+            case "task-runs":
+                loadTaskRuns(btn.dataset.uid);
                 break;
             case "revoke-managed-api":
                 revokeManagedGrant(btn);

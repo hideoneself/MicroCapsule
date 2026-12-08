@@ -129,7 +129,9 @@ async def lifespan(app: FastAPI):
     recovery = threading.Thread(target=_start_all_apps, daemon=True, name='app-recovery')
     recovery.start()
 
+    from app.services.task_history import interrupt_stale_runs
     from app.services.scheduler import start_scheduler
+    interrupt_stale_runs()
     start_scheduler()
     from app.services import maintenance
     maintenance.start()

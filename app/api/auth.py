@@ -128,13 +128,15 @@ def _sid_fingerprint(session_id: str) -> str:
     return hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:12]
 
 
-def _issue_platform_token(db: Session, user: User, request: Request) -> str:
+def _issue_platform_token(db: Session, user: User, request: Request, *, record_login=False) -> str:
     """Atomically persist pending user/session state before exposing its JWT."""
     try:
         # Registration needs the generated user ID before the session FK is flushed.
         # Login/password change may already have a transaction; do not nest begin().
         db.flush()
         auth_session = create_session(db, user, request)
+        if record_login:
+            user.last_login_at = auth_session.created_at
         token = create_access_token(user, auth_session)
         db.commit()
         return token
@@ -300,7 +302,7 @@ def login(req: LoginRequest, request: Request, db: Session = Depends(get_db)):
     # The reset commits atomically with the new session. Issuance rollback leaves
     # the prior failure state intact.
     record_login_success(db, username_key)
-    token = _issue_platform_token(db, user, request)
+    token = _issue_platform_token(db, user, request, record_login=True)
     audit_logger.info(
         f"user={username_key} ip={ip} action=login result=success "
         f"role={user.role}"
