@@ -3,6 +3,7 @@ from dataclasses import asdict
 from types import SimpleNamespace
 import json
 import os
+import stat
 from pathlib import Path
 import re
 import shutil
@@ -15,7 +16,7 @@ from fastapi import HTTPException
 from app.config import settings
 from app.database import utcnow
 from app.models.app import AppUploadRecord, MicroApp
-from app.services.app_lifecycle import prepare_app_runtime, stop_app_runtime
+from app.services.app_lifecycle import prepare_app_runtime, remove_app_runtime, stop_app_runtime
 from app.services.app_presentation import audit_app, describe_app, public_runtime_error, runtime_error_status
 from app.services.auth import check_permission
 from app.services.app_audit import audit_actor
@@ -49,6 +50,18 @@ class _InstallSession:
 def _require_owner(user, app):
     if user.role != 'admin' and not (user.role == 'developer' and app.owner_id == user.id):
         raise HTTPException(403, '权限不足：只有管理员或应用所有者可以升级此应用')
+
+
+def _oci_upload_available():
+    if settings.docker_enabled:
+        return True
+    worker = os.getenv("MICROCAPSULE_OCI_WORKER_SOCKET")
+    if not worker or not settings.containers_enabled:
+        return False
+    try:
+        return stat.S_ISSOCK(os.stat(worker).st_mode)
+    except OSError:
+        return False
 
 
 def _metadata(zip_path, runtime_type, original_filename):
@@ -153,6 +166,8 @@ def _replace(zip_path, metadata, runtime_type, db, user, upload_size, safe_filen
                 # A failed upgrade restores the old stopped installation. Stopping
                 # the previous process/container is an explicit earlier boundary.
                 stop_app_runtime(existing, db)
+                if not settings.docker_enabled and existing.runtime_type == 'oci' and existing.container_id:
+                    remove_app_runtime(existing, db)
                 if settings.docker_enabled and existing.container_id:
                     from app.services.docker_python_runtime import DockerPythonRuntime
                     from app.services.docker_oci_runtime import DockerOCIRuntime
@@ -239,8 +254,8 @@ async def install_upload(file, runtime_type, db, user):
             raise HTTPException(403, '权限不足：无法上传应用')
         if runtime_type not in ('python', 'oci'):
             raise HTTPException(400, 'runtime_type 仅支持 python 或 oci')
-        if runtime_type == 'oci' and not settings.docker_enabled:
-            raise HTTPException(503, 'oci_upload_requires_docker')
+        if runtime_type == 'oci' and not _oci_upload_available():
+            raise HTTPException(503, 'OCI 运行服务尚未就绪')
         original = os.path.basename((file.filename or '').replace('\\', '/'))
         if not original.endswith('.zip'):
             raise HTTPException(400, '仅支持 .zip 格式')
@@ -276,8 +291,8 @@ async def preflight_upload(file, runtime_type, db, user):
         raise HTTPException(403, '权限不足：无法上传应用')
     if runtime_type not in ('python', 'oci'):
         raise HTTPException(400, '运行类型无效')
-    if runtime_type == 'oci' and not settings.docker_enabled:
-        raise HTTPException(503, 'OCI 上传需要 Docker')
+    if runtime_type == 'oci' and not _oci_upload_available():
+        raise HTTPException(503, 'OCI 运行服务尚未就绪')
     original = Path((file.filename or '').replace('\\', '/')).name
     if not original.endswith('.zip'):
         raise HTTPException(400, '仅支持 ZIP 应用包')
