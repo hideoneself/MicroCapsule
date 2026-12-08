@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, File, Form, UploadFile, R
 from pydantic import BaseModel, Field, ValidationError, model_validator
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import get_db, utcnow
 from app.config import persist_login_access_rules, persist_registration_setting, persist_security_policy, security_policy_values, settings
 from app.services.log_presentation import admin_audit_line, admin_audit_text, public_log_text
 from app.services.system_cpu import system_cpu
@@ -783,17 +783,16 @@ def get_system_stats(
     except Exception:
         uptime_str = "N/A"
 
-    # 最近审计日志（最近5条）
-    recent_audit = []
-    try:
-        from app.log_utils import today_str
-        audit_path = os.path.join(settings.logs_dir, f"audit.{today_str()}.log")
-        if os.path.exists(audit_path):
-            with open(audit_path, "r", encoding="utf-8", errors="replace") as f:
-                lines = f.readlines()
-                recent_audit = [admin_audit_line(line.strip()) for line in lines[-5:]]
-    except Exception:
-        pass
+    from app.log_utils import tail_dated_logs
+    recent_audit = [admin_audit_line(line) for line in reversed(tail_dated_logs(settings.logs_dir, "audit", 8))]
+
+    now = utcnow()
+    online_sessions = db.query(AuthSession).join(User, User.id == AuthSession.user_id).filter(
+        AuthSession.revoked_at.is_(None), AuthSession.expires_at > now,
+        AuthSession.last_seen_at > now - datetime.timedelta(seconds=settings.session_idle_seconds),
+        AuthSession.created_at > now - datetime.timedelta(seconds=settings.session_lifetime_seconds),
+        AuthSession.password_version == User.password_version,
+    ).count()
 
     health_events = db.query(AppLog).filter(
         AppLog.log_type == "system", AppLog.message.in_(tuple(HEALTH_EVENTS.values()))
@@ -806,7 +805,11 @@ def get_system_stats(
         for microapp in monitored:
             health = app_health_monitor.status(microapp)
             if health and health["state"] == "unhealthy":
-                unhealthy_apps.append({"app_id": microapp.app_id, "name": microapp.name})
+                unhealthy_apps.append({
+                    "app_id": microapp.app_id, "name": microapp.name,
+                    "checked_at": health.get("checked_at"),
+                    "restart_count": microapp.restart_count, "restart_limit": microapp.restart_limit,
+                })
 
     # 启动时间点
     started_at = ""
@@ -823,6 +826,9 @@ def get_system_stats(
         "total_apps": total_apps,
         "running_apps": running_apps,
         "total_logs": total_logs,
+        "online_sessions": online_sessions,
+        "system_memory": _system_memory_stats(),
+        "cpu_percent": system_cpu.sample(),
         "disk_usage": disk_usage,
         "uptime": uptime_str,
         "started_at": started_at,
@@ -832,16 +838,7 @@ def get_system_stats(
     }
 
 
-@router.get("/system-performance")
-@router.get("/memory-stats")
-def get_memory_stats(
-    db: Session = Depends(get_db),
-    user: User = Depends(require_permission("system_admin")),
-    _auth: User = Depends(require_password_changed),
-):
-    """系统 CPU 和内存，以及平台和各微应用内存（仅管理员）。"""
-    from app.models.app import MicroApp
-
+def _system_memory_stats():
     # 系统内存（/proc/meminfo，KB → MB）
     system = {"total_mb": 0, "available_mb": 0, "used_mb": 0}
     try:
@@ -854,6 +851,18 @@ def get_memory_stats(
         system["used_mb"] = system["total_mb"] - system["available_mb"]
     except OSError:
         pass
+    return system
+
+
+@router.get("/system-performance")
+@router.get("/memory-stats")
+def get_memory_stats(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("system_admin")),
+    _auth: User = Depends(require_password_changed),
+):
+    """系统 CPU 和内存，以及平台和各微应用内存（仅管理员）。"""
+    from app.models.app import MicroApp
 
     # 平台自身进程
     platform_rss_mb = _proc_rss_kb(os.getpid()) // 1024
@@ -878,7 +887,7 @@ def get_memory_stats(
         })
 
     return {
-        "system": {**system, "cpu_percent": system_cpu.sample()},
+        "system": {**_system_memory_stats(), "cpu_percent": system_cpu.sample()},
         "platform": {"rss_mb": platform_rss_mb},
         "apps": apps,
     }
