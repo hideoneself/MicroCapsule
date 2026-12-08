@@ -1,6 +1,5 @@
 # 微舱（MicroCapsule）平台二次开发与部署指南
 
-> **Docker 部署说明**：Ubuntu 24.04 amd64 的 Docker 安装、断网镜像交付、systemd 迁移、端口、备份/恢复、升级和代理安全边界，以 [Docker 部署与运维](docs/docker-deployment.md) 为准。本指南中的原 systemd 安装命令不适用于 Docker 平台。
 >
 > 上传页支持 Python / OCI 选择；Python 为默认格式，OCI ZIP 仅含根目录 `config.json` 和 `image.tar`，上限 100 MiB。所有者和管理者可见规范化运行后端、容器健康及 12 位身份摘要；访问账号只见应用可用性。OCI 不经过 Python AST 扫描，升级前请备份应用数据。当前 Docker 内部网络不支持外部数据库访问。
 
@@ -416,7 +415,7 @@ curl -X POST http://localhost:8080/api/auth/login \
 
 ### 应用级授权与即时资源（当前行为）
 
-生产部署采用 systemd + 代码部署；Docker 部署保留但未启用。本节的应用级授权约束与下方角色矩阵共同生效：可进入市场不代表可查看所有应用。自注册普通用户默认无授权，只看到空市场；已有显式授权保持不变。
+生产部署采用 systemd + 代码部署。本节的应用级授权约束与下方角色矩阵共同生效：可进入市场不代表可查看所有应用。自注册普通用户默认无授权，只看到空市场；已有显式授权保持不变。
 
 管理员在「用户管理 → 应用权限」集中维护 `none / access / manage`。对应接口为 `GET/PUT /api/admin/users/{user_id}/app-permissions`，更新体例如：
 

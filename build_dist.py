@@ -149,7 +149,7 @@ def build_tarball(*, code_only=False, output=None, version=None, commit=None, ke
         # config.ini 是机器本地文件（含首次启动生成的 secret_key），不得随包分发
         "config.ini", "release.json", "release.sig", "backups", "trust", "release-trust", "etc",
         # Docker 部署文件已从项目移除，不再随部署包分发
-        "Dockerfile", "docker-compose.yml", ".dockerignore",
+        "docker", "Dockerfile", "docker-compose.yml", ".dockerignore",
         "centos-rpms", "python-src", "python310_prebuilt.tar.gz", "runtime-debs",
     }
     if code_only:
@@ -258,18 +258,7 @@ def build_tarball(*, code_only=False, output=None, version=None, commit=None, ke
     return file_count
 
 
-def build_offline_docker_release(argv):
-    """Docker packaging is independent of the native systemd wheel bundle."""
-    import runpy
-    release = runpy.run_path(str(get_backend_dir() / 'docker' / 'offline_release.py'))
-    return release['main'](['build', *argv])
-
-
 def main():
-    if '--docker-offline' in sys.argv[1:]:
-        arguments = list(sys.argv[1:])
-        arguments.remove('--docker-offline')
-        raise SystemExit(build_offline_docker_release(arguments))
     print("=" * 56)
     print("  MicroCapsule Dist Package Builder")
     print("=" * 56)

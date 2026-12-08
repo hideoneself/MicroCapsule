@@ -1,11 +1,11 @@
 # 微舱（MicroCapsule）离线微应用托管平台
 
-当前正式版：[v1.6.10](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.6.10)。默认分支 `main` 已同步该版本的程序源码，源码版本见 [VERSION](VERSION)。
+当前正式版：[v1.7.0](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.7.0)。默认分支 `main` 已同步该版本的程序源码，源码版本见 [VERSION](VERSION)。
 
 面向企业内网隔离环境的微应用自动化托管与调度平台，支持微应用的
 上传、静态扫描、沙箱运行、定时调度、日志审计与平台在线升级。
 
-## 1.6.10 发布内容
+## 当前版本
 
 本版包含接口授权预览、定时任务历史、平台 SQLite 定时备份、微应用上传预检和本机 Python 微应用回滚，以及宿主 CPU／内存趋势与健康告警确认。
 
@@ -13,7 +13,7 @@
 
 ## 当前部署与应用授权
 
-生产路径为 **systemd + 代码部署**（`install.sh`）；Docker 部署能力保留但当前未启用，本文中的 Docker 操作说明不代表生产服务器已部署 Docker。代码部署可接入独立的 rootless Podman 服务运行 OCI 微应用。
+平台通过 `install.sh` 安装为 systemd 服务。需要运行 OCI 微应用时，可接入独立的 rootless Podman 服务。
 
 新注册普通用户默认没有应用授权，应用市场为空。平台管理员进入「用户管理 → 应用权限」，按应用选择「无权限 / 访问 / 管理」后保存。授权集中在用户管理中；应用所有者和委派管理账号不能转授权限。管理员对全部应用、开发者对自己拥有的应用保留固有管理权限，授权面板将其锁定。
 
@@ -29,15 +29,7 @@
 
 仪表盘显示后约每 5 秒请求一次当前用户可见应用的资源，离开页面或退出账号后停止轮询；慢请求期间不会叠加请求。`GET /api/apps/resources` 仅返回 `state / cpu_percent / memory_mb / sampled_at`，不接受客户端指定 PID、路径或容器。代码部署在 Linux 上聚合受管进程树的 CPU 与 RSS；CPU 按宿主总容量归一化，首次采样需建立差分基线，显示 `CPU —`。内存为进程 RSS 求和，共享页可能重复计算，不等同于 cgroup 内存账单。
 
-停止的应用显示「未运行」。无法验证进程归属、采样超限、读取失败或内存值无效时显示「获取失败」。Docker/OCI 应用资源当前返回 `unavailable`（已停止应用仍返回 `stopped`）；Docker 统计需要后续实现受签名保护的 runtime-agent stats，本次明确跳过。这里只提供即时采样，无长期指标存储或历史趋势。
-
-## Docker 部署（Ubuntu 24.04 amd64）
-
-Docker 版将平台、受限运行代理和每个微应用分离运行，支持既有 Python ZIP 与 OCI 离线镜像 ZIP。在线构建、断网安装、迁移、备份/恢复及版本化升级步骤见 [Docker 部署与运维](docs/docker-deployment.md)。使用 `docker/install-docker.sh` 系列入口；下文 `install.sh` 是原 systemd 部署流程。
-
-应用详情新增管理者可见的运行轨道（后端、健康、12 位容器 ID 摘要）；访问账号只见可用性。上传页先选择 Python 或 OCI，默认 Python。OCI 包须恰含 `config.json` / `image.tar`，导入成功并保存核对摘要后才安装成功；网页上传上限为 100 MiB。
-
-当前 Docker 应用网络为内部网络，尚不支持访问外部数据库或互联网；不要将设计中的共享网络外连当作已交付功能。干净服务器断网实机验收仍是发布条件。
+停止的应用显示「未运行」。无法验证进程归属、采样超限、读取失败或内存值无效时显示「获取失败」。运行中的 OCI 应用暂不提供单应用资源采样。管理仪表盘另提供宿主机 CPU 和内存的 24 小时趋势。
 
 ## 特性
 
