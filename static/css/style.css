@@ -507,6 +507,8 @@ code {
     border-radius: var(--radius-lg);
     padding: 20px;
 }
+.detail-config-card { min-width: 0; }
+.detail-config-card.hidden { display: none; }
 .detail-card h3 { font-size: 14px; font-weight: 600; margin-bottom: 14px; color: var(--text-secondary); letter-spacing: 0.3px; }
 
 .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
