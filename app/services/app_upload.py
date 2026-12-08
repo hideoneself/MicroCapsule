@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import shutil
 import uuid
+import ast
+import tempfile
 
 from fastapi import HTTPException
 
@@ -119,6 +121,7 @@ def _replace(zip_path, metadata, runtime_type, db, user, upload_size, safe_filen
         raise HTTPException(400, '应用安装目录无效')
     temporary = app_root / f'{app_id}.tmp{uuid.uuid4().hex}'
     backup = None
+    previous = None
     installed = False
     with app_operation_lock(app_id), audit_actor(actor):
         # Re-query under the same lock used by lifecycle operations: ownership
@@ -126,6 +129,9 @@ def _replace(zip_path, metadata, runtime_type, db, user, upload_size, safe_filen
         existing = db.query(MicroApp).filter_by(app_id=app_id).populate_existing().first()
         if existing:
             _require_owner(user, existing)
+            if not settings.docker_enabled and existing.runtime_type == runtime_type == 'python':
+                from app.services.app_rollback import rollback_metadata
+                previous = rollback_metadata(existing)
         try:
             if runtime_type == 'oci':
                 temporary.mkdir(mode=0o750)
@@ -212,7 +218,14 @@ def _replace(zip_path, metadata, runtime_type, db, user, upload_size, safe_filen
         finally:
             shutil.rmtree(temporary, ignore_errors=True)
         if backup is not None:
-            shutil.rmtree(backup, ignore_errors=True)
+            if previous:
+                from app.services.app_rollback import retain_previous
+                try:
+                    retain_previous(app_root, candidate, backup, previous)
+                except OSError:
+                    audit_app(actor, app_id, 'upload_rollback', 'failure')
+            else:
+                shutil.rmtree(backup, ignore_errors=True)
         return candidate
 
 
@@ -256,3 +269,44 @@ async def install_upload(file, runtime_type, db, user):
     finally:
         if zip_path is not None:
             zip_path.unlink(missing_ok=True)
+
+
+async def preflight_upload(file, runtime_type, db, user):
+    if not check_permission(user, 'upload_app'):
+        raise HTTPException(403, '权限不足：无法上传应用')
+    if runtime_type not in ('python', 'oci'):
+        raise HTTPException(400, '运行类型无效')
+    if runtime_type == 'oci' and not settings.docker_enabled:
+        raise HTTPException(503, 'OCI 上传需要 Docker')
+    original = Path((file.filename or '').replace('\\', '/')).name
+    if not original.endswith('.zip'):
+        raise HTTPException(400, '仅支持 ZIP 应用包')
+    with tempfile.TemporaryDirectory(prefix='app-preflight-', dir=settings.uploads_dir) as directory:
+        archive = Path(directory, 'package.zip')
+        try:
+            await save_upload(file, str(archive), MAX_APP_UPLOAD_SIZE)
+            info = _metadata(archive, runtime_type, original)
+            existing = db.query(MicroApp).filter_by(app_id=info['app_id']).first()
+            if existing:
+                _require_owner(user, existing)
+            result = {'app_id': info['app_id'], 'name': info['name'], 'version': info['version'],
+                      'existing_version': existing.version if existing else None}
+            if runtime_type == 'oci':
+                return result
+            root = Path(directory, 'payload')
+            MicroAppSandbox.extract_app(str(archive), str(root))
+            if not (root / 'main.py').is_file() or not (root / 'config.json').is_file():
+                raise ValueError('ZIP 根目录缺少 main.py 或 config.json')
+            ast.parse((root / 'main.py').read_bytes(), filename='main.py')
+            findings = scan_directory(str(root)) if settings.static_scan_enabled else []
+            if any(item.get('severity') == 'HIGH' for item in findings):
+                raise HTTPException(400, '静态扫描发现高风险项')
+            requirements = root / 'requirements.txt'
+            wheels = len(list((root / 'packages').glob('*.whl')))
+            if requirements.is_file() and any(line.strip() and not line.lstrip().startswith('#')
+                                              for line in requirements.read_text().splitlines()) and not wheels:
+                raise HTTPException(400, '存在依赖清单但缺少离线 wheel')
+            return {**result, 'templates': (root / 'templates').is_dir(), 'static': (root / 'static').is_dir(),
+                    'wheels': wheels}
+        except (SandboxError, ContainerBundleError, SyntaxError, ValueError, OSError, RuntimeError):
+            raise HTTPException(400, '应用包预检失败，请检查入口、配置和离线依赖') from None

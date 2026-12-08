@@ -65,6 +65,7 @@ class AppInfoResponse(BaseModel):
     network_mode: str | None = None
     health_path: str | None = None
     health_monitor: dict[str, str] | None = None
+    previous_version: str | None = None
     restart_limit: int | None = None
     restart_count: int | None = None
     max_disk_mb: int | None = None
@@ -139,7 +140,12 @@ def _describe_app(db: Session, user: User, app: MicroApp, manager_ids: set[str] 
                 unavailable = True
         result = describe_app(app, managed, administer, state=state, unavailable=unavailable)
         if live and managed and not settings.docker_enabled:
+            from app.services.app_rollback import previous_app_version
             result["health_monitor"] = app_health_monitor.status(app)
+            try:
+                result["previous_version"] = previous_app_version(app)
+            except (HTTPException, OSError):
+                pass
         outcome = 'failure' if unavailable else 'success'
         return result
     finally:
@@ -254,6 +260,25 @@ def get_app_detail(
     require_manage(db, user, app)
 
     return _describe_app(db, user, app, live=True)
+
+
+@router.post("/upload/preflight")
+async def preflight_app(
+    file: UploadFile = File(...), runtime_type: str = Form('python'),
+    db: Session = Depends(get_db), user: User = Depends(require_password_changed),
+):
+    from app.services.app_upload import preflight_upload
+    return await preflight_upload(file, runtime_type, db, user)
+
+
+@router.post("/{app_id}/rollback")
+def rollback_app(app_id: str, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    from app.services.app_rollback import restore_previous_app
+    app = _get_app_or_404(db, app_id)
+    _check_owner(user, app)
+    version = restore_previous_app(app, db)
+    audit_app(user.id, app_id, "upload_rollback", "success")
+    return {"version": version}
 
 
 @router.post("/upload")

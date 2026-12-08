@@ -134,6 +134,14 @@ def persist_registration_setting(enabled: bool, target_settings):
     )
 
 
+def persist_backup_settings(enabled, hour, retention_days, target_settings):
+    _persist_security_section(
+        "backup", {"enabled": str(enabled).lower(), "hour": str(hour), "retention_days": str(retention_days)},
+        target_settings, {"scheduled_backup_enabled": enabled, "scheduled_backup_hour": hour,
+                          "backup_retention_days": retention_days},
+    )
+
+
 # Kept in sync with the standalone host recovery tool and shipped ORM models by tests.
 SCHEMA = {
     'users': 'id username password_hash role display_name password_changed password_version last_login_at created_at updated_at',
@@ -147,6 +155,9 @@ SCHEMA = {
         'id app_id owner_id enabled cron_minute cron_hour cron_day_of_week description last_run_at '
         'last_scheduled_at created_at updated_at'
     ),
+    'scheduled_runs': 'id task_id started_at finished_at status detail',
+    'performance_samples': 'sampled_at cpu_percent memory_percent',
+    'health_acknowledgements': 'alert_id user_id acknowledged_at',
     'app_logs': 'id app_id log_type message created_at',
     'app_upload_records': 'id app_id version file_name file_size uploaded_by status scan_findings created_at',
     'platform_upgrades': (
@@ -167,7 +178,7 @@ SCHEMA = {
     'ip_login_windows': 'client_ip window_started_at attempt_count last_attempt_at',
 }
 SQLITE_USER_VERSION = 0
-ALEMBIC_HEADS = ('014',)
+ALEMBIC_HEADS = ('015',)
 ALEMBIC_OPTIONAL = True
 
 
@@ -400,6 +411,12 @@ class Settings:
             key: json.loads(self._config.get("login_access", key, fallback="[]"))
             for key in LoginAccessRules.__dataclass_fields__
         })
+
+        self.scheduled_backup_enabled = self._config.getboolean("backup", "enabled", fallback=False)
+        self.scheduled_backup_hour = self._config.getint("backup", "hour", fallback=3)
+        self.backup_retention_days = self._config.getint("backup", "retention_days", fallback=7)
+        if not 0 <= self.scheduled_backup_hour <= 23 or not 1 <= self.backup_retention_days <= 90:
+            raise ValueError("invalid scheduled backup window")
 
         # --- 服务 ---
         self.host: str = self._config.get("server", "host", fallback="0.0.0.0")

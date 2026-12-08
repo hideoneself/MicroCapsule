@@ -425,6 +425,8 @@ class MicroAppSandbox:
 
     def __init__(self, app: MicroApp, db: Session):
         self.app = app
+        from app.services.task_history import scheduled_run_id
+        self.scheduled_run_id = scheduled_run_id.get()
         self.app_id = app.app_id  # Immutable identity for background threads after Session.close().
         self.db = db
         self.app_dir = os.path.normpath(
@@ -826,6 +828,9 @@ class MicroAppSandbox:
             self._close_log_file()
         self.app.pid = -1
         self.app.status = "stopped"
+        if active is not None:
+            from app.services.task_history import finish_run
+            finish_run(self.db, active.scheduled_run_id, "interrupted", "manual_or_platform_stop")
         self.db.commit()
 
     def _kill_cgroup(self):
@@ -959,6 +964,9 @@ class MicroAppSandbox:
                         row.last_error = '' if completed else f'应用退出，退出码 {rc}（-9 可能为内存超限）'
                         row.pid = -1
                         row.port = 0
+                        from app.services.task_history import finish_run
+                        finish_run(session, self.scheduled_run_id, "completed" if completed else "failed",
+                                   "" if completed else f"exit_code:{rc}")
                         session.commit()
                         logger.log(
                             logging.INFO if completed else logging.WARNING,

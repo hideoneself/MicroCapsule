@@ -364,16 +364,19 @@
                     <form id="managed-api-grant-form" class="security-policy-grid">
                         <label>微应用<select id="managed-api-app" name="app_id" required></select></label>
                         <label>接口<select id="managed-api-operation" name="operation" required></select></label>
-                        <label>用户 ID<input name="user_id" type="number" min="1" required></label>
+                        <label>搜索用户名<input id="managed-user-search" maxlength="64" placeholder="输入部分用户名"></label>
+                        <label>授权用户<select id="managed-api-user" name="user_id" required><option value="">选择用户</option></select></label>
                         <label data-managed-scope>数据表<input name="table" maxlength="64"></label>
                         <label>有效天数（留空为长期）<input name="valid_days" type="number" min="1" max="365"></label>
                         <label data-managed-scope>允许读取的字段（每行一个）<textarea name="columns" rows="4"></textarea></label>
                         <label data-managed-scope>行过滤（可选，每行一个）<textarea name="filters" rows="4" placeholder="department=销售部"></textarea></label>
                         <div class="security-policy-actions">
+                            <button class="btn" id="btn-preview-managed-grant" type="button">测试授权</button>
                             <button class="btn btn-primary" id="btn-save-managed-grant" type="submit" disabled>保存或更新授权</button>
                         </div>
                     </form>
                     <p class="security-policy-status" id="managed-api-status" role="status"></p>
+                    <pre id="managed-api-preview" class="security-policy-status" aria-live="polite"></pre>
                 </section>
                 <section class="admin-section">
                     <h2>现有授权</h2>
@@ -404,6 +407,14 @@
                             <tbody></tbody>
                         </table>
                     </div>
+                    <section id="task-run-panel" class="adm-panel" hidden>
+                        <div class="adm-panel-heading"><h3 id="task-run-title">执行记录</h3></div>
+                        <div class="table-container"><table class="data-table">
+                            <thead><tr><th>开始时间</th><th>结束时间</th><th>耗时</th><th>结果</th><th>说明</th></tr></thead>
+                            <tbody id="task-run-items"></tbody>
+                        </table></div>
+                    </section>
+
                 </div>
 
                 
@@ -432,6 +443,16 @@
                 <div class="adm-panel adm-dashboard-section">
                     <div class="adm-panel-heading"><h3>服务器资源</h3><button type="button" class="btn btn-sm" onclick="navigate('admin-memory')">系统性能统计</button></div>
                     <div id="adm-resource-meters" class="adm-resource-meters"></div>
+                </div>
+                <div class="adm-panel adm-dashboard-section">
+                    <div class="adm-panel-heading"><h3>平台数据库备份</h3><span id="adm-backup-status"></span></div>
+                    <form id="scheduled-backup-form" class="security-policy-grid">
+                        <label><input name="enabled" type="checkbox"> 启用每天备份</label>
+                        <label>执行时间（北京时间，小时）<input name="hour" type="number" min="0" max="23" required></label>
+                        <label>保留天数<input name="retention_days" type="number" min="1" max="90" required></label>
+                        <div class="security-policy-actions"><button type="submit" class="btn btn-primary" id="btn-save-backup-plan" disabled>保存备份计划</button></div>
+                    </form>
+                    <p class="security-policy-status" id="scheduled-backup-message" role="status"></p>
                 </div>
                 <div class="adm-panel adm-dashboard-section">
                     <div class="adm-panel-heading"><h3>近期巡检事件</h3></div>
@@ -507,6 +528,10 @@
                         <button class="btn btn-sm" id="btn-refresh-memory">↻ 刷新</button>
                     </div>
                 </div>
+                <section class="adm-panel adm-dashboard-section">
+                    <div class="adm-panel-heading"><h3>最近 24 小时资源趋势</h3><span>每 30 分钟平均值</span></div>
+                    <div id="performance-history"></div>
+                </section>
                 <div id="memory-stats-content"><p style="color:var(--text-muted);">加载中...</p></div>
             </section>
 

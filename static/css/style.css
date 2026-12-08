@@ -1107,3 +1107,10 @@ code {
 #app-policy-panel { grid-column: 1 / -1; }
 #app-policy-panel[hidden], #policy-cpu-field[hidden] { display: none; }
 #app-policy-form { margin-top: 16px; }
+
+.performance-trend { display: grid; grid-template-columns: 48px minmax(0,1fr); align-items: end; gap: 10px; margin-block: 10px; }
+.performance-trend-bars { display: grid; grid-template-columns: repeat(48,minmax(0,1fr)); gap: 1px; height: 54px; align-items: end; }
+.performance-trend-bars span { height: var(--sample); background: var(--blue-400); }
+#managed-api-preview { white-space: pre-wrap; }
+#task-run-panel[hidden] { display: none; }
+#task-run-panel { margin-top: 16px; }
