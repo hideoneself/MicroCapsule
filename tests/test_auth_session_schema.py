@@ -213,13 +213,13 @@ def test_migrated_schema_contract_detects_revision_drift(tmp_path):
 def test_prepared_database_contract_requires_current_head_and_session_tables():
     from app import config
 
-    assert config.ALEMBIC_HEADS == ("017",)
+    assert config.ALEMBIC_HEADS == ("018",)
     assert EXPECTED_TABLES <= set(config.SCHEMA)
     assert "session_id" in config.SCHEMA["auth_sessions"].split()
     assert "password_version" in config.SCHEMA["auth_sessions"].split()
 
 
-def test_alembic_revision_017_is_the_single_script_head():
+def test_alembic_revision_018_is_the_single_script_head():
     config = Config(str(ROOT / "alembic.ini"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["017"]
+    assert scripts.get_heads() == ["018"]

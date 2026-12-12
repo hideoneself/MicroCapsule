@@ -61,7 +61,7 @@ def store():
 def center_allowed(db, user):
     if user.role == 'admin':
         return True
-    apps = db.query(MicroApp).filter_by(owner_id=user.id).first()
+    apps = db.query(MicroApp).filter_by(owner_id=user.id, report_enabled=True).first()
     if apps:
         return True
     grants = db.query(ReportGrant).filter_by(user_id=user.id).all()
@@ -69,7 +69,7 @@ def center_allowed(db, user):
         if not (grant.can_generate or grant.can_download):
             continue
         app = db.query(MicroApp).filter_by(app_id=grant.app_id).first()
-        if app:
+        if app and app.report_enabled:
             try:
                 require_access(db, user, app)
                 return True
@@ -92,7 +92,7 @@ def center_access(db: Session = Depends(get_db), user: User = Depends(require_pa
 def catalog(db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
     require_center(db, user)
     result = []
-    for app in db.query(MicroApp).filter_by(execution_mode='service').all():
+    for app in db.query(MicroApp).filter_by(execution_mode='service', report_enabled=True).all():
         if app.runtime_type != 'python' and app.runtime_type != 'oci':
             continue
         try:
@@ -111,6 +111,8 @@ def set_grant(value: GrantInput, db: Session = Depends(get_db), user: User = Dep
     target = db.get(User, value.user_id)
     if not app or not target:
         raise HTTPException(404)
+    if not app.report_enabled:
+        raise HTTPException(409, '此应用未声明报表生成功能')
     grant = db.query(ReportGrant).filter_by(app_id=app.app_id, user_id=target.id).first()
     if not grant:
         grant = ReportGrant(app_id=app.app_id, user_id=target.id)
@@ -187,6 +189,8 @@ def generate(value: GenerateInput, db: Session = Depends(get_db), user: User = D
     if not app:
         raise HTTPException(404)
     permission(db, user, app, 'can_generate')
+    if not app.report_enabled:
+        raise HTTPException(409, '此应用未声明报表生成功能')
     if app.status != 'running' or not 1 <= int(app.port or 0) <= 65535 or app.execution_mode != 'service':
         raise HTTPException(409, '报表应用未运行')
     if not _slots.acquire(blocking=False):

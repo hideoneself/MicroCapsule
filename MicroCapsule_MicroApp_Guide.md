@@ -82,6 +82,7 @@ my-app.zip
 | `name` | string | 是 | — | 应用显示名称 |
 | `version` | string | 否 | `1.0.0` | 语义化版本号 |
 | `description` | string | 否 | `""` | 应用功能描述 |
+| `report_enabled` | bool | 否 | `false` | 声明常驻应用支持报表中心生成 Excel；应用需提供受平台令牌保护的 `/report.xlsx` 接口 |
 | `max_memory_mb` | int | 否 | 2048 | 内存限制（MB） |
 | `author` | string | 否 | `""` | 开发者/团队名称 |
 

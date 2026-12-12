@@ -53,6 +53,7 @@ class AppInfoResponse(BaseModel):
     status: str
     availability: str
     web_ui: bool = True
+    report_enabled: bool = False
     max_memory_mb: int | None = None
     max_cpu_time_s: int | None = None
     execution_mode: str | None = None

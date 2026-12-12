@@ -2342,6 +2342,26 @@
     };
 
 // ============================================================
+    let reportUserSearchSerial = 0;
+    async function searchReportGrantUsers() {
+        const serial = ++reportUserSearchSerial;
+        const keyword = document.getElementById("report-grant-user-search").value.trim();
+        const userSelect = document.getElementById("report-grant-user");
+        const previous = userSelect.value;
+        const users = await api("GET", "/admin/users?page_size=100&keyword=" + encodeURIComponent(keyword));
+        if (serial !== reportUserSearchSerial) return;
+        userSelect.replaceChildren(new Option(users.total > 100 ? "选择账号（请继续输入以缩小范围）" : "选择账号", ""));
+        (users.items || []).forEach(user => userSelect.add(new Option(user.username + (user.display_name ? "（" + user.display_name + "）" : ""), user.id)));
+        if ([...userSelect.options].some(option => option.value === previous)) userSelect.value = previous;
+    }
+    let reportUserSearchTimer;
+    document.getElementById("report-grant-user-search").addEventListener("input", () => {
+        clearTimeout(reportUserSearchTimer);
+        reportUserSearchTimer = setTimeout(() => searchReportGrantUsers().catch(error => {
+            document.getElementById("report-message").textContent = error.message;
+        }), 250);
+    });
+
     async function loadReports() {
         document.getElementById("report-admin").hidden = state.user?.role !== "admin";
         const message = document.getElementById("report-message");
@@ -2354,12 +2374,8 @@
             grantApp.replaceChildren(new Option("选择应用", ""));
             catalog.forEach(app => appSelect.add(new Option(app.name + (app.running ? "" : "（未运行）"), app.app_id)));
             if (state.user?.role === "admin") {
-                const apps = await api("GET", "/apps?scope=market&page_size=100");
-                (apps.items || []).forEach(app => grantApp.add(new Option(app.name, app.app_id)));
-                const users = await api("GET", "/admin/users?page_size=100");
-                const userSelect = document.getElementById("report-grant-user");
-                userSelect.replaceChildren(new Option("选择账号", ""));
-                (users.items || []).forEach(user => userSelect.add(new Option(user.username, user.id)));
+                catalog.forEach(app => grantApp.add(new Option(app.name, app.app_id)));
+                await searchReportGrantUsers();
             }
             body.replaceChildren();
             if (!reports.length) {

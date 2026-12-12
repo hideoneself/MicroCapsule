@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 _FIELDS = (
     "name", "version", "description", "execution_mode", "network_mode", "health_path",
-    "restart_limit", "max_disk_mb", "max_memory_mb", "max_cpu_time_s", "web_ui",
+    "restart_limit", "max_disk_mb", "max_memory_mb", "max_cpu_time_s", "web_ui", "report_enabled",
 )
 
 
@@ -43,8 +43,10 @@ def _load(root, app):
                 or saved["metadata"]["created"] != app.created_at.isoformat()
                 or (root / folder).is_symlink() or not (root / folder).is_dir()):
             return None
-        if set(saved["metadata"]) == (set(_FIELDS) - {"web_ui"}) | {"created"}:
+        if "web_ui" not in saved["metadata"]:
             saved["metadata"]["web_ui"] = saved["metadata"]["execution_mode"] == "service"
+        if "report_enabled" not in saved["metadata"]:
+            saved["metadata"]["report_enabled"] = False
         if set(saved["metadata"]) != {*_FIELDS, "created"}:
             return None
         return saved

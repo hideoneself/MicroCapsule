@@ -17,7 +17,7 @@ _PUBLIC_ERRORS = frozenset({
 _UNAVAILABLE = frozenset({'runtime_unavailable', 'invalid_configuration', 'agent_error',
                            'invalid_response', 'platform_stopping'})
 _PUBLIC_APP_FIELDS = ('id', 'app_id', 'name', 'version', 'description', 'owner_id',
-                      'created_at', 'updated_at', 'web_ui')
+                      'created_at', 'updated_at', 'web_ui', 'report_enabled')
 _MANAGED_APP_FIELDS = ('max_memory_mb', 'max_cpu_time_s', 'execution_mode',
                        'runtime_type', 'port', 'max_cpu', 'container_port',
                        'network_mode', 'health_path', 'restart_limit', 'restart_count',

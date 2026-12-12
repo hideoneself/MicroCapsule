@@ -49,6 +49,7 @@ class MicroApp(Base):
 
     execution_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="service", server_default="service")
     web_ui: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
+    report_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
     health_path: Mapped[str] = mapped_column(String(256), nullable=False, default="", server_default="")
     restart_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     restart_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
@@ -110,6 +111,7 @@ class MicroApp(Base):
             "max_cpu_time_s": self.max_cpu_time_s,
             "execution_mode": self.execution_mode,
             "web_ui": self.web_ui,
+            "report_enabled": self.report_enabled,
             "health_path": self.health_path,
             "restart_limit": self.restart_limit,
             "restart_count": self.restart_count,
