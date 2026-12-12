@@ -633,6 +633,16 @@
         DOM.navUpload.classList.toggle("hidden", !["developer", "admin"].includes(role));
         // 定时任务: developer / admin
         DOM.navTasks.classList.toggle("hidden", !["developer", "admin"].includes(role));
+        const reportNav = document.getElementById("nav-reports");
+        if (reportNav) {
+            reportNav.classList.add("hidden");
+            if (state.token && role !== "guest") {
+                const checkedToken = state.token;
+                api("GET", "/reports/access").then(result => {
+                    if (state.token === checkedToken) reportNav.classList.toggle("hidden", !result.allowed);
+                }).catch(() => {});
+            }
+        }
         // 系统管理: admin only
         var navGroupEl = document.getElementById("nav-admin-group");
         if (navGroupEl) navGroupEl.classList.toggle("hidden", role !== "admin");
@@ -719,6 +729,9 @@
         if (typeof policyRequestVersion !== 'undefined') policyRequestVersion++;
         if (typeof policyController !== 'undefined') { policyController?.abort(); policyController=null; }
         // 检查登录
+        if (page === "reports" && document.getElementById("nav-reports")?.classList.contains("hidden")) {
+            page = "dashboard";
+        }
         if (!state.token && page !== "dashboard") {
             showLogin();
             return;

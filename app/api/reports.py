@@ -53,8 +53,39 @@ def store():
     return root
 
 
+def center_allowed(db, user):
+    if user.role == 'admin':
+        return True
+    apps = db.query(MicroApp).filter_by(owner_id=user.id).first()
+    if apps:
+        return True
+    grants = db.query(ReportGrant).filter_by(user_id=user.id).all()
+    for grant in grants:
+        if not (grant.can_generate or grant.can_download):
+            continue
+        app = db.query(MicroApp).filter_by(app_id=grant.app_id).first()
+        if app:
+            try:
+                require_access(db, user, app)
+                return True
+            except HTTPException:
+                pass
+    return False
+
+
+def require_center(db, user):
+    if not center_allowed(db, user):
+        raise HTTPException(403, '没有报表中心权限')
+
+
+@router.get('/access')
+def center_access(db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    return {'allowed': center_allowed(db, user)}
+
+
 @router.get('/catalog')
 def catalog(db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    require_center(db, user)
     result = []
     for app in db.query(MicroApp).filter_by(execution_mode='service').all():
         if app.runtime_type != 'python' and app.runtime_type != 'oci':
@@ -93,6 +124,7 @@ def get_grants(app_id: str, db: Session = Depends(get_db), user: User = Depends(
 
 @router.get('')
 def list_reports(db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    require_center(db, user)
     query = db.query(ReportFile).order_by(ReportFile.id.desc())
     if user.role != 'admin':
         query = query.filter_by(user_id=user.id)
