@@ -839,7 +839,9 @@
             + '" data-appid="' + id + '"' + (disabled ? ' disabled' : '')
             + (title ? ' title="' + title + '"' : '') + '>' + label + '</button>';
         return (app.can_manage ? button('start', '启动', running) + button('stop', '停止', !running) : '')
-            + button('visit', '访问', !running, running ? '访问应用' : '应用未运行')
+            + (app.web_ui === false
+                ? button('nonweb', '⋯', false, '查看无网页界面应用的提示')
+                : button('visit', '访问', !running, running ? '访问应用' : '应用未运行'))
             + (app.can_manage ? button('detail', '详情', false) : '')
             + (!running ? '<span class="market-availability">应用未运行</span>' : '');
     }
@@ -1032,7 +1034,8 @@
         if (!marketRequestCurrent(marketRenderedContext)) return false;
         const app = marketData.items.find(item => item.app_id === appId);
         if (!app) return false;
-        if (action === 'visit') return app.status === 'running';
+        if (action === 'visit') return app.web_ui !== false && app.status === 'running';
+        if (action === 'nonweb') return app.web_ui === false;
         if (!app.can_manage) return false;
         return action === 'detail' || (action === 'start' && app.status !== 'running')
             || (action === 'stop' && app.status === 'running');
@@ -1279,13 +1282,15 @@
         const statusCls = { running: "badge-running", stopped: "badge-stopped", error: "badge-error" };
         const statusCardCls = { running: "status-running", stopped: "status-stopped", error: "status-error" };
         const visibleStatus = app.can_manage ? app.status : (app.status === "running" ? "running" : "stopped");
-        const visitAction = app.status === "running"
-            ? ' data-action="visit" data-appid="' + escapeHtml(app.app_id) + '"' : '';
+        const cardAction = app.web_ui === false ? 'nonweb' : app.status === 'running' ? 'visit' : '';
+        const visitAction = cardAction
+            ? ' data-action="' + cardAction + '" data-appid="' + escapeHtml(app.app_id) + '"' : '';
         return '<div class="app-card ' + (statusCardCls[visibleStatus] || "status-stopped") + '"' + visitAction + '>'
             + '<div class="app-card-header">'
             + '<div>'
             + '<div class="app-card-title">' + escapeHtml(app.name) + '</div>'
             + '<div class="app-card-id">' + escapeHtml(app.app_id) + '</div>'
+            + '<span class="market-interface-tag">' + (app.web_ui === false ? '无网页界面' : '网页应用') + '</span>'
             + '</div>'
             + '<span class="badge ' + (statusCls[visibleStatus] || "badge-stopped") + '">' + escapeHtml(statusLabels[visibleStatus] || visibleStatus) + '</span>'
             + '</div>'
@@ -1303,12 +1308,14 @@
         const rows = items.map(app => {
             const visibleStatus = app.can_manage ? app.status : (app.status === "running" ? "running" : "stopped");
             const name = escapeHtml(app.name);
-            const nameCell = app.status === "running"
-                ? '<button type="button" class="market-app-name" data-action="visit" data-appid="'
+            const nameAction = app.web_ui === false ? 'nonweb' : app.status === 'running' ? 'visit' : '';
+            const nameCell = nameAction
+                ? '<button type="button" class="market-app-name" data-action="' + nameAction + '" data-appid="'
                     + escapeHtml(app.app_id) + '">' + name + '</button>'
                 : '<strong>' + name + '</strong>';
             return '<tr><td>' + nameCell + '<code>' + escapeHtml(app.app_id) + '</code></td>'
-                + '<td>v' + escapeHtml(app.version) + '</td>'
+                + '<td>v' + escapeHtml(app.version) + '<span class="market-interface-tag">'
+                + (app.web_ui === false ? '无网页界面' : '网页应用') + '</span></td>'
                 + '<td><span class="badge ' + (statusCls[visibleStatus] || "badge-stopped") + '">'
                 + escapeHtml(statusLabels[visibleStatus] || visibleStatus) + '</span></td>'
                 + '<td class="market-list-description">' + escapeHtml(app.description || "暂无描述") + '</td>'
@@ -1458,6 +1465,7 @@
             DOM.detailInfo.innerHTML = `
                 <div class="info-item"><div class="info-label">应用 ID</div><div class="info-value"><code>${escapeHtml(app.app_id)}</code></div></div>
                 <div class="info-item"><div class="info-label">版本</div><div class="info-value">${escapeHtml(app.version)}</div></div>
+                <div class="info-item"><div class="info-label">界面</div><div class="info-value">${app.web_ui === false ? "无网页界面" : "网页应用"}</div></div>
                 <div class="info-item"><div class="info-label">状态</div><div class="info-value"><span class="badge ${statusCls[app.status] || "badge-stopped"}">${escapeHtml(statusLabels[app.status] || app.status)}</span></div></div>
                 ${canManage ? `
                 <div class="info-item"><div class="info-label">内存限制</div><div class="info-value">${app.max_memory_mb} MB</div></div>
@@ -1478,7 +1486,8 @@
             const actions = [];
             if (canManage) {
                 if (app.status === 'running') {
-                    actions.push(button('stop', '⏹ 停止', 'btn-danger'), button('restart', '⟳ 重启'), button('visit', '↗ 访问'));
+                    actions.push(button('stop', '⏹ 停止', 'btn-danger'), button('restart', '⟳ 重启'));
+                    if (app.web_ui !== false) actions.push(button('visit', '↗ 访问'));
                 } else {
                     actions.push(button('start', '▶ 启动', 'btn-primary'));
                 }
@@ -3660,6 +3669,9 @@ function formatTime(iso) {
             case "reset-pwd":
                 var uid = parseInt(btn.dataset.uid);
                 if (uid) handleResetPassword(uid);
+                break;
+            case "nonweb":
+                toast("此微应用没有网页界面，请查看应用说明或联系管理员了解使用方式。", "info");
                 break;
             case "visit":
                 window.visitApp(btn.dataset.appid || '');

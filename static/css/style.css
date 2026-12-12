@@ -1146,3 +1146,5 @@ code {
 .reports-check input { accent-color:var(--blue-500); }
 @media (max-width:850px) { .reports-form { grid-template-columns:1fr 1fr; } .reports-submit { grid-column:1/-1; } .reports-grant-form { grid-template-columns:1fr 1fr; } }
 @media (max-width:600px) { .reports-card { padding:18px; } .reports-form,.reports-grant-form { grid-template-columns:1fr; } .reports-submit { grid-column:auto; } }
+
+.market-interface-tag { display:inline-block; margin-top:5px; padding:3px 8px; border-radius:999px; background:rgba(148,163,184,.12); color:var(--text-secondary); font-size:11px; line-height:1.4; white-space:nowrap; }

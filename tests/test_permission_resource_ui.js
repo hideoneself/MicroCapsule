@@ -72,8 +72,10 @@ test('market list exposes the same fields and effective actions as cards', () =>
     vm.runInContext(region('    // Permission and resource presentation', '    // End permission and resource presentation'), ctx);
     const manager = ctx.renderAppList([app]);
     for (const text of ['Demo','demo','1.0','运行中','操作']) assert.match(manager, new RegExp(text));
-    assert.deepEqual(actions(manager), ['start','stop','visit','detail']);
+    assert.match(manager, /<button type="button" class="market-app-name" data-action="visit" data-appid="demo">Demo<\/button>/);
+    assert.deepEqual(actions(manager), ['visit','start','stop','visit','detail']);
     const reader = ctx.renderAppList([{...app,can_manage:false,status:'error'}]);
+    assert.doesNotMatch(reader, /market-app-name/);
     assert.deepEqual(actions(reader), ['visit']);
     assert.doesNotMatch(reader, /异常|badge-error/);
 });
@@ -458,4 +460,18 @@ test('system performance shows CPU and memory together and keeps missing CPU dis
     const pending = ctx.performanceOverviewHtml({...system, cpu_percent: null}, platform);
     assert.match(pending, /系统 CPU 使用率<\/span><strong>—/);
     assert.match(pending, /aria-valuetext="暂无数据"/);
+});
+
+test('market identifies applications without a web interface and offers an explanatory action', () => {
+    const ctx = vm.createContext({escapeHtml});
+    vm.runInContext(region('    function renderAppCard(', '    function renderPagination('), ctx);
+    vm.runInContext(region('    // Permission and resource presentation', '    // End permission and resource presentation'), ctx);
+    const worker = {...app, web_ui:false, can_manage:false};
+    const card = ctx.renderAppCard(worker);
+    assert.match(card, /data-action="nonweb"/);
+    assert.match(card, /无网页界面/);
+    assert.deepEqual(actions(card), ['nonweb']);
+    const list = ctx.renderAppList([worker]);
+    assert.match(list, /无网页界面/);
+    assert.deepEqual(actions(list), ['nonweb', 'nonweb']);
 });

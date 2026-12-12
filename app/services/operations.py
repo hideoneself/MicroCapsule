@@ -116,13 +116,16 @@ def validate_app_options(config):
         raise ValueError('无网络模式仅支持 task；Web 服务需要回环代理')
     if not isinstance(health, str) or (health and (not health.startswith('/') or health.startswith('//') or any(c in health for c in '\r\n'))):
         raise ValueError('health_path 必须为本地绝对路径')
+    web_ui = config.get('web_ui', mode == 'service')
+    if type(web_ui) is not bool or (mode == 'task' and web_ui):
+        raise ValueError('任务模式没有网页界面，web_ui 必须为 false')
     values = {}
     for name, default, low, high in [('restart_limit',0,0,5), ('max_disk_mb',1024,64,102400), ('max_memory_mb',256,64,65536), ('max_cpu_time_s',300,1,86400)]:
         value = config.get(name, default)
         if isinstance(value, bool) or not isinstance(value,int) or not low <= value <= high:
             raise ValueError(f'{name} 必须为 {low} 到 {high} 的整数')
         if name in ('restart_limit','max_disk_mb'): values[name]=value
-    return dict(execution_mode=mode, network_mode=network, health_path=health, **values)
+    return dict(execution_mode=mode, web_ui=web_ui, network_mode=network, health_path=health, **values)
 
 
 def frontend_headers(enabled):

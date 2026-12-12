@@ -52,6 +52,7 @@ class AppInfoResponse(BaseModel):
     owner_id: int
     status: str
     availability: str
+    web_ui: bool = True
     max_memory_mb: int | None = None
     max_cpu_time_s: int | None = None
     execution_mode: str | None = None
@@ -638,6 +639,8 @@ def set_access(app_id: str, req: AccessUpdateRequest, db: Session = Depends(get_
 def launch_app(app_id: str, request: Request, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
     app = _get_app_or_404(db, app_id)
     require_access(db, user, app)
+    if not app.web_ui or app.execution_mode == 'task':
+        raise HTTPException(409, '此微应用没有网页界面')
     if app.status != 'running' or app.port <= 0:
         raise HTTPException(503, '微应用未运行')
     origin = gateway_origin(request)

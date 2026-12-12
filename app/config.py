@@ -148,7 +148,7 @@ SCHEMA = {
     'micro_apps': (
         'id app_id name version description owner_id status resume_on_start storage_path '
         'max_memory_mb max_cpu_time_s execution_mode health_path restart_limit restart_count last_error '
-        'network_mode max_disk_mb runtime_type image_ref image_digest container_id runtime_host '
+        'network_mode max_disk_mb web_ui runtime_type image_ref image_digest container_id runtime_host '
         'container_port max_cpu port pid runtime_config runtime_env created_at updated_at'
     ),
     'scheduled_tasks': (
@@ -180,7 +180,7 @@ SCHEMA = {
     'ip_login_windows': 'client_ip window_started_at attempt_count last_attempt_at',
 }
 SQLITE_USER_VERSION = 0
-ALEMBIC_HEADS = ('016',)
+ALEMBIC_HEADS = ('017',)
 ALEMBIC_OPTIONAL = True
 
 
