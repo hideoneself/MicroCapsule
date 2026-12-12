@@ -155,6 +155,8 @@ SCHEMA = {
         'id app_id owner_id enabled cron_minute cron_hour cron_day_of_week description last_run_at '
         'last_scheduled_at created_at updated_at'
     ),
+    'report_grants': 'id app_id user_id can_generate can_download',
+    'report_files': 'id app_id user_id title filename status created_at completed_at',
     'scheduled_runs': 'id task_id started_at finished_at status detail',
     'performance_samples': 'sampled_at cpu_percent memory_percent',
     'health_acknowledgements': 'alert_id user_id acknowledged_at',
@@ -178,7 +180,7 @@ SCHEMA = {
     'ip_login_windows': 'client_ip window_started_at attempt_count last_attempt_at',
 }
 SQLITE_USER_VERSION = 0
-ALEMBIC_HEADS = ('015',)
+ALEMBIC_HEADS = ('016',)
 ALEMBIC_OPTIONAL = True
 
 

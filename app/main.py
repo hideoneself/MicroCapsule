@@ -28,6 +28,7 @@ from app.api.apps import router as apps_router
 from app.api.admin import router as admin_router
 from app.api.managed_api import router as managed_api_router
 from app.api.tasks import router as tasks_router
+from app.api.reports import router as reports_router
 from app.middleware.error_handler import ErrorHandlerMiddleware, RequestLogMiddleware, SecurityMiddleware
 
 
@@ -396,6 +397,7 @@ app.include_router(apps_router)
 app.include_router(admin_router)
 app.include_router(managed_api_router)
 app.include_router(tasks_router)
+app.include_router(reports_router)
 
 
 # ---- 静态文件 ----

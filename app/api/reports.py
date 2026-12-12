@@ -1,0 +1,162 @@
+"""Unified report creation and download with application and report grants."""
+from pathlib import Path
+import os
+import tempfile
+import urllib.request
+import zipfile
+import io
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.database import get_db, utcnow
+from app.models.app import MicroApp
+from app.models.report import ReportFile, ReportGrant
+from app.models.user import User
+from app.services.auth import require_password_changed
+from app.services.app_access import require_access
+from app.services.auth import create_app_access_token
+
+router = APIRouter(prefix='/api/reports', tags=['报表中心'])
+MAX_XLSX = 25 * 1024 * 1024
+
+
+class GrantInput(BaseModel):
+    app_id: str
+    user_id: int
+    can_generate: bool
+    can_download: bool
+
+
+class GenerateInput(BaseModel):
+    app_id: str
+    title: str = Field(min_length=1, max_length=128)
+
+
+def permission(db, user, app, operation):
+    require_access(db, user, app)
+    if user.role == 'admin' or user.id == app.owner_id:
+        return
+    grant = db.query(ReportGrant).filter_by(app_id=app.app_id, user_id=user.id).first()
+    if not grant or not getattr(grant, operation):
+        raise HTTPException(403, '没有此报表的权限')
+
+
+def store():
+    root = Path(settings.data_dir) / 'reports'
+    root.mkdir(mode=0o700, exist_ok=True)
+    if root.is_symlink() or root.stat().st_mode & 0o077:
+        raise HTTPException(503, '报表存储不可用')
+    return root
+
+
+@router.get('/catalog')
+def catalog(db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    result = []
+    for app in db.query(MicroApp).filter_by(execution_mode='service').all():
+        if app.runtime_type != 'python' and app.runtime_type != 'oci':
+            continue
+        try:
+            permission(db, user, app, 'can_generate')
+        except HTTPException:
+            continue
+        result.append({'app_id': app.app_id, 'name': app.name, 'running': app.status == 'running'})
+    return result
+
+
+@router.put('/grants')
+def set_grant(value: GrantInput, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    if user.role != 'admin':
+        raise HTTPException(403)
+    app = db.query(MicroApp).filter_by(app_id=value.app_id).first()
+    target = db.get(User, value.user_id)
+    if not app or not target:
+        raise HTTPException(404)
+    grant = db.query(ReportGrant).filter_by(app_id=app.app_id, user_id=target.id).first()
+    if not grant:
+        grant = ReportGrant(app_id=app.app_id, user_id=target.id)
+        db.add(grant)
+    grant.can_generate, grant.can_download = value.can_generate, value.can_download
+    db.commit()
+    return {'ok': True}
+
+
+@router.get('/grants/{app_id}')
+def get_grants(app_id: str, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    if user.role != 'admin':
+        raise HTTPException(403)
+    return [{'user_id': row.user_id, 'can_generate': row.can_generate, 'can_download': row.can_download} for row in db.query(ReportGrant).filter_by(app_id=app_id).all()]
+
+
+@router.get('')
+def list_reports(db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    query = db.query(ReportFile).order_by(ReportFile.id.desc())
+    if user.role != 'admin':
+        query = query.filter_by(user_id=user.id)
+    result = []
+    for row in query.limit(100).all():
+        app = db.query(MicroApp).filter_by(app_id=row.app_id).first()
+        if app:
+            try:
+                permission(db, user, app, 'can_download')
+            except HTTPException:
+                continue
+            result.append({'id': row.id, 'app_id': row.app_id, 'title': row.title, 'status': row.status, 'created_at': row.created_at.isoformat(), 'filename': row.filename})
+    return result
+
+
+@router.post('')
+def generate(value: GenerateInput, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    app = db.query(MicroApp).filter_by(app_id=value.app_id).first()
+    if not app:
+        raise HTTPException(404)
+    permission(db, user, app, 'can_generate')
+    if app.status != 'running' or not 1 <= int(app.port or 0) <= 65535 or app.execution_mode != 'service':
+        raise HTTPException(409, '报表应用未运行')
+    row = ReportFile(app_id=app.app_id, user_id=user.id, title=value.title, filename='', status='generating')
+    db.add(row)
+    db.commit()
+    try:
+        request = urllib.request.Request(f'http://127.0.0.1:{app.port}/report.xlsx', headers={'Authorization': 'Bearer ' + create_app_access_token({'id': user.id, 'username': user.username, 'role': user.role, 'password_version': user.password_version}, app.app_id)})
+        with urllib.request.urlopen(request, timeout=60) as response:
+            content = response.read(MAX_XLSX + 1)
+        if len(content) > MAX_XLSX or not zipfile.is_zipfile(io.BytesIO(content)):
+            raise ValueError('invalid xlsx')
+        root = store()
+        folder = root / str(row.id)
+        folder.mkdir(mode=0o700)
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as output:
+            output.write(content)
+            temporary = output.name
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, folder / 'report.xlsx')
+        row.filename = f'report-{row.id}.xlsx'
+        row.status = 'completed'
+        row.completed_at = utcnow()
+        db.commit()
+    except Exception:
+        row.status = 'failed'
+        row.completed_at = utcnow()
+        db.commit()
+        raise HTTPException(502, '报表生成失败') from None
+    return {'id': row.id, 'status': row.status}
+
+
+@router.get('/{report_id}/download')
+def download(report_id: int, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    row = db.get(ReportFile, report_id)
+    if not row or row.status != 'completed':
+        raise HTTPException(404)
+    app = db.query(MicroApp).filter_by(app_id=row.app_id).first()
+    if not app:
+        raise HTTPException(404)
+    permission(db, user, app, 'can_download')
+    if user.role != 'admin' and row.user_id != user.id:
+        raise HTTPException(403)
+    path = store() / str(row.id) / 'report.xlsx'
+    if path.is_symlink() or not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path, filename=row.filename, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

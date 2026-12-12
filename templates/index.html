@@ -27,6 +27,7 @@
                 <a class="nav-item" data-page="upload" href="#" id="nav-upload">
                     <span class="nav-icon">◎</span> <span>上传应用</span>
                 </a>
+                <a class="nav-item" data-page="reports" href="#" id="nav-reports"><span class="nav-icon">▤</span> <span>报表中心</span></a>
                 <a class="nav-item" data-page="tasks" href="#" id="nav-tasks">
                     <span class="nav-icon">⏰</span> <span>定时任务</span>
                 </a>
@@ -390,6 +391,20 @@
                         <table class="data-table"><thead><tr><th>时间</th><th>用户 ID</th><th>接口</th><th>操作</th><th>结果</th></tr></thead><tbody id="managed-api-audit"></tbody></table>
                     </div>
                 </section>
+            </section>
+
+            <section class="page" id="page-reports">
+                <div class="page-header"><h1>报表中心</h1><p class="page-desc">生成并下载已授权的 Excel 报表</p></div>
+                <div class="admin-section">
+                    <form id="report-generate-form" class="admin-toolbar" style="display:flex;gap:10px;flex-wrap:wrap">
+                        <select id="report-app" required><option value="">选择报表应用</option></select>
+                        <input id="report-title" required maxlength="128" placeholder="报表名称">
+                        <button class="btn btn-primary" type="submit">生成 Excel</button>
+                    </form>
+                    <p id="report-message" role="status"></p>
+                    <div class="table-container"><table class="data-table"><thead><tr><th>报表</th><th>应用</th><th>生成时间</th><th>状态</th><th>下载</th></tr></thead><tbody id="report-list"></tbody></table></div>
+                    <section id="report-admin" hidden><h3>报表权限</h3><form id="report-grant-form" class="admin-toolbar" style="display:flex;gap:10px;flex-wrap:wrap"><select id="report-grant-app" required><option value="">选择应用</option></select><select id="report-grant-user" required><option value="">选择账号</option></select><label><input id="report-can-generate" type="checkbox">允许生成</label><label><input id="report-can-download" type="checkbox">允许下载</label><button class="btn btn-primary" type="submit">保存权限</button></form></section>
+                </div>
             </section>
 
             <section class="page" id="page-tasks">

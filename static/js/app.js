@@ -780,6 +780,9 @@
                 loadRegistrationSetting();
                 loadLoginAccess();
                 break;
+            case "reports":
+                loadReports();
+                break;
             case "tasks":
                 loadTasks();
                 break;
@@ -2317,6 +2320,74 @@
     };
 
 // ============================================================
+    async function loadReports() {
+        document.getElementById("report-admin").hidden = state.user?.role !== "admin";
+        const message = document.getElementById("report-message");
+        const body = document.getElementById("report-list");
+        try {
+            const [catalog, reports] = await Promise.all([api("GET", "/reports/catalog"), api("GET", "/reports")]);
+            const appSelect = document.getElementById("report-app");
+            appSelect.replaceChildren(new Option("选择报表应用", ""));
+            const grantApp = document.getElementById("report-grant-app");
+            grantApp.replaceChildren(new Option("选择应用", ""));
+            catalog.forEach(app => appSelect.add(new Option(app.name + (app.running ? "" : "（未运行）"), app.app_id)));
+            if (state.user?.role === "admin") {
+                const apps = await api("GET", "/apps?scope=market&page_size=100");
+                (apps.items || []).forEach(app => grantApp.add(new Option(app.name, app.app_id)));
+                const users = await api("GET", "/admin/users?page_size=100");
+                const userSelect = document.getElementById("report-grant-user");
+                userSelect.replaceChildren(new Option("选择账号", ""));
+                (users.items || []).forEach(user => userSelect.add(new Option(user.username, user.id)));
+            }
+            body.replaceChildren();
+            reports.forEach(report => {
+                const row = document.createElement("tr");
+                [report.title, report.app_id, report.created_at, report.status].forEach(value => {
+                    const cell = row.insertCell(); cell.textContent = value || "—";
+                });
+                const cell = row.insertCell();
+                if (report.status === "completed") {
+                    const button = document.createElement("button");
+                    button.className = "btn btn-sm";
+                    button.textContent = "下载";
+                    button.onclick = () => downloadReport(report.id);
+                    cell.append(button);
+                }
+                body.append(row);
+            });
+            message.textContent = "";
+        } catch (error) { message.textContent = error.message; }
+    }
+
+    async function downloadReport(id) {
+        const response = await fetch("/api/reports/" + id + "/download", {headers: {Authorization: "Bearer " + state.token}});
+        if (!response.ok) { document.getElementById("report-message").textContent = "下载失败"; return; }
+        const blob = await response.blob();
+        const link = document.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = "report-" + id + ".xlsx";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    }
+
+    document.getElementById("report-generate-form").addEventListener("submit", async event => {
+        event.preventDefault();
+        const message = document.getElementById("report-message");
+        message.textContent = "正在生成报表…";
+        try {
+            await api("POST", "/reports", {app_id: document.getElementById("report-app").value, title: document.getElementById("report-title").value});
+            await loadReports();
+        } catch (error) { message.textContent = error.message; }
+    });
+    document.getElementById("report-grant-form").addEventListener("submit", async event => {
+        event.preventDefault();
+        const message = document.getElementById("report-message");
+        try {
+            await api("PUT", "/reports/grants", {app_id: document.getElementById("report-grant-app").value, user_id: Number(document.getElementById("report-grant-user").value), can_generate: document.getElementById("report-can-generate").checked, can_download: document.getElementById("report-can-download").checked});
+            message.textContent = "权限已保存";
+        } catch (error) { message.textContent = error.message; }
+    });
+
     //  定时任务
     // ============================================================
     var tasksData = [];
