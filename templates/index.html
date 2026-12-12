@@ -408,13 +408,13 @@
                     <section class="reports-card reports-history" aria-labelledby="reports-history-title">
                         <div class="reports-card-head"><h2 id="reports-history-title">生成记录</h2><button class="btn btn-sm" id="report-refresh" type="button">刷新</button></div>
                         <div class="table-container"><table class="data-table reports-table"><thead><tr><th>报表</th><th>来源应用</th><th>生成时间</th><th>状态</th><th class="col-actions">操作</th></tr></thead><tbody id="report-list"></tbody></table></div>
+                        <div id="report-pagination" class="reports-pagination" hidden><span id="report-page-info"></span><button id="report-prev" class="btn btn-sm" type="button">上一页</button><button id="report-next" class="btn btn-sm" type="button">下一页</button></div>
                     </section>
                     <details id="report-admin" class="reports-card reports-permissions" hidden>
                         <summary>报表权限</summary>
                         <form id="report-grant-form" class="reports-grant-form">
                             <label class="reports-field">报表应用<select id="report-grant-app" required><option value="">选择应用</option></select></label>
-                            <label class="reports-field">搜索账号<input id="report-grant-user-search" type="search" placeholder="输入账号或显示名称" autocomplete="off"></label>
-                            <label class="reports-field">账号<select id="report-grant-user" required><option value="">选择账号</option></select></label>
+                            <div class="reports-field reports-user-picker"><label for="report-grant-user-search">账号</label><input id="report-grant-user-search" type="search" placeholder="搜索并选择账号" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="report-grant-user-options" aria-expanded="false" required><input id="report-grant-user" type="hidden"><div id="report-grant-user-options" class="reports-user-options" role="listbox" hidden></div></div>
                             <label class="reports-check"><input id="report-can-generate" type="checkbox">允许生成</label>
                             <label class="reports-check"><input id="report-can-download" type="checkbox">允许下载</label>
                             <button class="btn btn-primary" type="submit">保存权限</button>

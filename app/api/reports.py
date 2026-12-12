@@ -130,21 +130,31 @@ def get_grants(app_id: str, db: Session = Depends(get_db), user: User = Depends(
 
 
 @router.get('')
-def list_reports(db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+def list_reports(page: int | None = None, page_size: int = 20,
+                 db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
     require_center(db, user)
     query = db.query(ReportFile).order_by(ReportFile.id.desc())
     if user.role != 'admin':
         query = query.filter_by(user_id=user.id)
+    visible_apps = []
+    for app in db.query(MicroApp).all():
+        try:
+            permission(db, user, app, 'can_download')
+            visible_apps.append(app.app_id)
+        except HTTPException:
+            continue
+    query = query.filter(ReportFile.app_id.in_(visible_apps))
+    if page is not None:
+        if page < 1 or not 1 <= page_size <= 100:
+            raise HTTPException(422, '分页参数无效')
+        total = query.count()
+        rows = query.offset((page - 1) * page_size).limit(page_size).all()
+    else:
+        rows = query.limit(100).all()
     result = []
-    for row in query.limit(100).all():
-        app = db.query(MicroApp).filter_by(app_id=row.app_id).first()
-        if app:
-            try:
-                permission(db, user, app, 'can_download')
-            except HTTPException:
-                continue
-            result.append({'id': row.id, 'app_id': row.app_id, 'title': row.title, 'status': row.status, 'created_at': row.created_at.isoformat(), 'filename': row.filename})
-    return result
+    for row in rows:
+        result.append({'id': row.id, 'app_id': row.app_id, 'title': row.title, 'status': row.status, 'created_at': row.created_at.isoformat(), 'filename': row.filename})
+    return {'items': result, 'total': total, 'page': page, 'page_size': page_size} if page is not None else result
 
 
 def _generate_report(report_id, port, token):

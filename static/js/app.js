@@ -2343,31 +2343,95 @@
 
 // ============================================================
     let reportUserSearchSerial = 0;
+    let reportUserActiveIndex = -1;
+    function closeReportUserOptions() {
+        const options = document.getElementById("report-grant-user-options");
+        options.hidden = true;
+        document.getElementById("report-grant-user-search").setAttribute("aria-expanded", "false");
+        reportUserActiveIndex = -1;
+    }
+    function selectReportGrantUser(user) {
+        document.getElementById("report-grant-user").value = String(user.id);
+        document.getElementById("report-grant-user-search").value = user.username + (user.display_name ? "（" + user.display_name + "）" : "");
+        ++reportUserSearchSerial;
+        closeReportUserOptions();
+    }
     async function searchReportGrantUsers() {
         const serial = ++reportUserSearchSerial;
-        const keyword = document.getElementById("report-grant-user-search").value.trim();
-        const userSelect = document.getElementById("report-grant-user");
-        const previous = userSelect.value;
+        const input = document.getElementById("report-grant-user-search");
+        const keyword = input.value.trim();
         const users = await api("GET", "/admin/users?page_size=100&keyword=" + encodeURIComponent(keyword));
-        if (serial !== reportUserSearchSerial) return;
-        userSelect.replaceChildren(new Option(users.total > 100 ? "选择账号（请继续输入以缩小范围）" : "选择账号", ""));
-        (users.items || []).forEach(user => userSelect.add(new Option(user.username + (user.display_name ? "（" + user.display_name + "）" : ""), user.id)));
-        if ([...userSelect.options].some(option => option.value === previous)) userSelect.value = previous;
+        if (serial !== reportUserSearchSerial || document.activeElement !== input) return;
+        const options = document.getElementById("report-grant-user-options");
+        options.replaceChildren();
+        (users.items || []).forEach(user => {
+            const option = document.createElement("button");
+            option.type = "button";
+            option.setAttribute("role", "option");
+            option.textContent = user.username + (user.display_name ? "（" + user.display_name + "）" : "");
+            option.addEventListener("mousedown", event => event.preventDefault());
+            option.addEventListener("click", () => selectReportGrantUser(user));
+            options.append(option);
+        });
+        if (!users.items?.length || users.total > 100) {
+            const hint = document.createElement("div");
+            hint.className = "reports-user-empty";
+            hint.textContent = users.total > 100 ? "结果较多，请继续输入以缩小范围" : "没有匹配的账号";
+            options.append(hint);
+        }
+        reportUserActiveIndex = -1;
+        options.hidden = false;
+        input.setAttribute("aria-expanded", "true");
     }
     let reportUserSearchTimer;
-    document.getElementById("report-grant-user-search").addEventListener("input", () => {
+    const reportUserInput = document.getElementById("report-grant-user-search");
+    reportUserInput.addEventListener("input", () => {
+        ++reportUserSearchSerial;
+        document.getElementById("report-grant-user").value = "";
+        closeReportUserOptions();
         clearTimeout(reportUserSearchTimer);
         reportUserSearchTimer = setTimeout(() => searchReportGrantUsers().catch(error => {
             document.getElementById("report-message").textContent = error.message;
         }), 250);
     });
+    reportUserInput.addEventListener("focus", () => {
+        if (!document.getElementById("report-grant-user").value) searchReportGrantUsers().catch(() => {});
+    });
+    reportUserInput.addEventListener("keydown", event => {
+        const options = document.getElementById("report-grant-user-options");
+        const entries = [...options.querySelectorAll('[role="option"]')];
+        if (event.key === "Escape") { closeReportUserOptions(); return; }
+        if (options.hidden || !entries.length) return;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            reportUserActiveIndex = (reportUserActiveIndex + (event.key === "ArrowDown" ? 1 : -1) + entries.length) % entries.length;
+            entries.forEach((option, index) => option.classList.toggle("active", index === reportUserActiveIndex));
+            entries[reportUserActiveIndex].scrollIntoView({block:"nearest"});
+        } else if (event.key === "Enter" && reportUserActiveIndex >= 0) {
+            event.preventDefault();
+            entries[reportUserActiveIndex].click();
+        }
+    });
+    reportUserInput.addEventListener("blur", () => setTimeout(closeReportUserOptions, 150));
 
+    let reportHistoryPage = 1;
+    let reportHistoryRequest = 0;
     async function loadReports() {
+        const request = ++reportHistoryRequest;
         document.getElementById("report-admin").hidden = state.user?.role !== "admin";
         const message = document.getElementById("report-message");
         const body = document.getElementById("report-list");
         try {
-            const [catalog, reports] = await Promise.all([api("GET", "/reports/catalog"), api("GET", "/reports")]);
+            const [catalog, history] = await Promise.all([api("GET", "/reports/catalog"), api("GET", "/reports?page=" + reportHistoryPage + "&page_size=20")]);
+            if (request !== reportHistoryRequest || state.currentPage !== "reports") return;
+            const reports = history.items || [];
+            const totalPages = Math.max(1, Math.ceil(history.total / 20));
+            if (reportHistoryPage > totalPages) { reportHistoryPage = totalPages; return loadReports(); }
+            const pagination = document.getElementById("report-pagination");
+            pagination.hidden = totalPages <= 1;
+            document.getElementById("report-page-info").textContent = `共 ${history.total} 条 · 第 ${reportHistoryPage} / ${totalPages} 页`;
+            document.getElementById("report-prev").disabled = reportHistoryPage <= 1;
+            document.getElementById("report-next").disabled = reportHistoryPage >= totalPages;
             const appSelect = document.getElementById("report-app");
             appSelect.replaceChildren(new Option("选择报表应用", ""));
             const grantApp = document.getElementById("report-grant-app");
@@ -2375,7 +2439,6 @@
             catalog.forEach(app => appSelect.add(new Option(app.name + (app.running ? "" : "（未运行）"), app.app_id)));
             if (state.user?.role === "admin") {
                 catalog.forEach(app => grantApp.add(new Option(app.name, app.app_id)));
-                await searchReportGrantUsers();
             }
             body.replaceChildren();
             if (!reports.length) {
@@ -2431,12 +2494,15 @@
     }
 
     document.getElementById("report-refresh").addEventListener("click", loadReports);
+    document.getElementById("report-prev").addEventListener("click", () => { if (reportHistoryPage > 1) { reportHistoryPage--; loadReports(); } });
+    document.getElementById("report-next").addEventListener("click", () => { reportHistoryPage++; loadReports(); });
     document.getElementById("report-generate-form").addEventListener("submit", async event => {
         event.preventDefault();
         const message = document.getElementById("report-message");
         message.textContent = "正在生成报表…";
         try {
             await api("POST", "/reports", {app_id: document.getElementById("report-app").value, title: document.getElementById("report-title").value});
+            reportHistoryPage = 1;
             await loadReports();
         } catch (error) { message.textContent = error.message; }
     });
@@ -2444,6 +2510,11 @@
         event.preventDefault();
         const message = document.getElementById("report-message");
         try {
+            if (!document.getElementById("report-grant-user").value) {
+                message.textContent = "请先从搜索结果中选择账号";
+                reportUserInput.focus();
+                return;
+            }
             await api("PUT", "/reports/grants", {app_id: document.getElementById("report-grant-app").value, user_id: Number(document.getElementById("report-grant-user").value), can_generate: document.getElementById("report-can-generate").checked, can_download: document.getElementById("report-can-download").checked});
             message.textContent = "权限已保存";
         } catch (error) { message.textContent = error.message; }

@@ -1141,6 +1141,11 @@ code {
 .reports-permissions { box-shadow:none; }
 .reports-permissions summary { cursor:pointer; font-size:15px; font-weight:600; }
 .reports-permissions summary::marker { color:var(--blue-400); }
+.reports-user-picker { position:relative; }
+.reports-user-options { position:absolute; top:100%; left:0; right:0; z-index:30; max-height:220px; overflow:auto; padding:4px; border:1px solid rgba(148,163,184,.3); border-radius:8px; background:var(--navy-800); box-shadow:0 12px 28px rgba(0,0,0,.3); }
+.reports-user-options [role="option"] { display:block; width:100%; padding:9px 10px; border:0; border-radius:5px; background:transparent; color:var(--text-primary); text-align:left; cursor:pointer; }
+.reports-user-options [role="option"]:hover,.reports-user-options [role="option"].active { background:rgba(59,130,246,.18); }
+.reports-user-options .reports-user-empty { padding:9px 10px; color:var(--text-muted); font-size:12px; }
 .reports-grant-form { display:grid; grid-template-columns:minmax(170px,1fr) minmax(150px,1fr) auto auto auto; align-items:end; gap:14px; margin-top:20px; }
 .reports-check { display:flex; align-items:center; gap:8px; min-height:40px; white-space:nowrap; color:var(--text-secondary); }
 .reports-check input { accent-color:var(--blue-500); }
