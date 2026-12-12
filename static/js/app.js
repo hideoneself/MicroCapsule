@@ -732,6 +732,7 @@
         if (page === "reports" && document.getElementById("nav-reports")?.classList.contains("hidden")) {
             page = "dashboard";
         }
+        if (page === "admin-reports" && state.user?.role !== "admin") page = "dashboard";
         if (!state.token && page !== "dashboard") {
             showLogin();
             return;
@@ -787,6 +788,9 @@
             case "admin-managed-apis":
                 loadManagedApis();
                 loadManagedUsers();
+                break;
+            case "admin-reports":
+                loadReportGrants();
                 break;
             case "admin-security":
                 loadSecurityPolicy();
@@ -2391,7 +2395,7 @@
         closeReportUserOptions();
         clearTimeout(reportUserSearchTimer);
         reportUserSearchTimer = setTimeout(() => searchReportGrantUsers().catch(error => {
-            document.getElementById("report-message").textContent = error.message;
+            document.getElementById("report-grant-message").textContent = error.message;
         }), 250);
     });
     reportUserInput.addEventListener("focus", () => {
@@ -2416,9 +2420,20 @@
 
     let reportHistoryPage = 1;
     let reportHistoryRequest = 0;
+    async function loadReportGrants() {
+        const message = document.getElementById("report-grant-message");
+        const grantApp = document.getElementById("report-grant-app");
+        try {
+            const catalog = await api("GET", "/reports/catalog");
+            if (state.currentPage !== "admin-reports") return;
+            grantApp.replaceChildren(new Option("选择应用", ""));
+            catalog.forEach(app => grantApp.add(new Option(app.name, app.app_id)));
+            message.textContent = catalog.length ? "" : "暂无支持生成报表的应用";
+        } catch (error) { message.textContent = error.message; }
+    }
+
     async function loadReports() {
         const request = ++reportHistoryRequest;
-        document.getElementById("report-admin").hidden = state.user?.role !== "admin";
         const message = document.getElementById("report-message");
         const body = document.getElementById("report-list");
         try {
@@ -2434,12 +2449,7 @@
             document.getElementById("report-next").disabled = reportHistoryPage >= totalPages;
             const appSelect = document.getElementById("report-app");
             appSelect.replaceChildren(new Option("选择报表应用", ""));
-            const grantApp = document.getElementById("report-grant-app");
-            grantApp.replaceChildren(new Option("选择应用", ""));
             catalog.forEach(app => appSelect.add(new Option(app.name + (app.running ? "" : "（未运行）"), app.app_id)));
-            if (state.user?.role === "admin") {
-                catalog.forEach(app => grantApp.add(new Option(app.name, app.app_id)));
-            }
             body.replaceChildren();
             if (!reports.length) {
                 const row = document.createElement("tr");
@@ -2508,7 +2518,7 @@
     });
     document.getElementById("report-grant-form").addEventListener("submit", async event => {
         event.preventDefault();
-        const message = document.getElementById("report-message");
+        const message = document.getElementById("report-grant-message");
         try {
             if (!document.getElementById("report-grant-user").value) {
                 message.textContent = "请先从搜索结果中选择账号";

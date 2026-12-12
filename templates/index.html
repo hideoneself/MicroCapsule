@@ -48,6 +48,9 @@
                         <a class="nav-item nav-child" data-page="admin-managed-apis" href="#">
                             <span class="nav-icon" aria-hidden="true">⇄</span> <span>接口管理</span>
                         </a>
+                        <a class="nav-item nav-child" data-page="admin-reports" href="#">
+                            <span class="nav-icon" aria-hidden="true">▤</span> <span>报表权限</span>
+                        </a>
                         <a class="nav-item nav-child" data-page="admin-logs" href="#" id="nav-admin-logs">
                             <span class="nav-icon">📋</span> <span>平台日志</span>
                         </a>
@@ -410,8 +413,14 @@
                         <div class="table-container"><table class="data-table reports-table"><thead><tr><th>报表</th><th>来源应用</th><th>生成时间</th><th>状态</th><th class="col-actions">操作</th></tr></thead><tbody id="report-list"></tbody></table></div>
                         <div id="report-pagination" class="reports-pagination" hidden><span id="report-page-info"></span><button id="report-prev" class="btn btn-sm" type="button">上一页</button><button id="report-next" class="btn btn-sm" type="button">下一页</button></div>
                     </section>
-                    <details id="report-admin" class="reports-card reports-permissions" hidden>
-                        <summary>报表权限</summary>
+                </div>
+            </section>
+
+            <section class="page reports-page" id="page-admin-reports">
+                <div class="page-header"><h1>报表权限</h1><p class="page-desc">授权账号生成和下载指定应用的报表</p></div>
+                <div class="reports-layout">
+                    <section id="report-admin" class="reports-card reports-permissions">
+                        <div class="reports-card-head"><h2>账号授权</h2></div>
                         <form id="report-grant-form" class="reports-grant-form">
                             <label class="reports-field">报表应用<select id="report-grant-app" required><option value="">选择应用</option></select></label>
                             <div class="reports-field reports-user-picker"><label for="report-grant-user-search">账号</label><input id="report-grant-user-search" type="search" placeholder="搜索并选择账号" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="report-grant-user-options" aria-expanded="false" required><input id="report-grant-user" type="hidden"><div id="report-grant-user-options" class="reports-user-options" role="listbox" hidden></div></div>
@@ -419,7 +428,8 @@
                             <label class="reports-check"><input id="report-can-download" type="checkbox">允许下载</label>
                             <button class="btn btn-primary" type="submit">保存权限</button>
                         </form>
-                    </details>
+                        <p id="report-grant-message" class="reports-feedback" role="status" aria-live="polite"></p>
+                    </section>
                 </div>
             </section>
 
