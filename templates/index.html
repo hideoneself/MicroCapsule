@@ -393,17 +393,32 @@
                 </section>
             </section>
 
-            <section class="page" id="page-reports">
-                <div class="page-header"><h1>报表中心</h1><p class="page-desc">生成并下载已授权的 Excel 报表</p></div>
-                <div class="admin-section">
-                    <form id="report-generate-form" class="admin-toolbar" style="display:flex;gap:10px;flex-wrap:wrap">
-                        <select id="report-app" required><option value="">选择报表应用</option></select>
-                        <input id="report-title" required maxlength="128" placeholder="报表名称">
-                        <button class="btn btn-primary" type="submit">生成 Excel</button>
-                    </form>
-                    <p id="report-message" role="status"></p>
-                    <div class="table-container"><table class="data-table"><thead><tr><th>报表</th><th>应用</th><th>生成时间</th><th>状态</th><th>下载</th></tr></thead><tbody id="report-list"></tbody></table></div>
-                    <section id="report-admin" hidden><h3>报表权限</h3><form id="report-grant-form" class="admin-toolbar" style="display:flex;gap:10px;flex-wrap:wrap"><select id="report-grant-app" required><option value="">选择应用</option></select><select id="report-grant-user" required><option value="">选择账号</option></select><label><input id="report-can-generate" type="checkbox">允许生成</label><label><input id="report-can-download" type="checkbox">允许下载</label><button class="btn btn-primary" type="submit">保存权限</button></form></section>
+            <section class="page reports-page" id="page-reports">
+                <div class="page-header"><h1>报表中心</h1><p class="page-desc">生成和下载已授权的 Excel 报表</p></div>
+                <div class="reports-layout">
+                    <section class="reports-card reports-create" aria-labelledby="reports-create-title">
+                        <div class="reports-card-head"><h2 id="reports-create-title">生成报表</h2><span class="reports-retention">文件保留 7 天</span></div>
+                        <form id="report-generate-form" class="reports-form">
+                            <label class="reports-field">报表应用<select id="report-app" required><option value="">选择报表应用</option></select></label>
+                            <label class="reports-field">报表名称<input id="report-title" required maxlength="128" placeholder="输入报表名称"></label>
+                            <button class="btn btn-primary reports-submit" type="submit">生成 Excel</button>
+                        </form>
+                        <p id="report-message" class="reports-feedback" role="status" aria-live="polite"></p>
+                    </section>
+                    <section class="reports-card reports-history" aria-labelledby="reports-history-title">
+                        <div class="reports-card-head"><h2 id="reports-history-title">生成记录</h2><button class="btn btn-sm" id="report-refresh" type="button">刷新</button></div>
+                        <div class="table-container"><table class="data-table reports-table"><thead><tr><th>报表</th><th>来源应用</th><th>生成时间</th><th>状态</th><th class="col-actions">操作</th></tr></thead><tbody id="report-list"></tbody></table></div>
+                    </section>
+                    <details id="report-admin" class="reports-card reports-permissions" hidden>
+                        <summary>报表权限</summary>
+                        <form id="report-grant-form" class="reports-grant-form">
+                            <label class="reports-field">报表应用<select id="report-grant-app" required><option value="">选择应用</option></select></label>
+                            <label class="reports-field">账号<select id="report-grant-user" required><option value="">选择账号</option></select></label>
+                            <label class="reports-check"><input id="report-can-generate" type="checkbox">允许生成</label>
+                            <label class="reports-check"><input id="report-can-download" type="checkbox">允许下载</label>
+                            <button class="btn btn-primary" type="submit">保存权限</button>
+                        </form>
+                    </details>
                 </div>
             </section>
 

@@ -2353,18 +2353,37 @@
                 (users.items || []).forEach(user => userSelect.add(new Option(user.username, user.id)));
             }
             body.replaceChildren();
+            if (!reports.length) {
+                const row = document.createElement("tr");
+                const cell = row.insertCell();
+                cell.colSpan = 5;
+                cell.className = "reports-empty";
+                cell.textContent = "暂无报表记录。选择应用并生成第一份报表。";
+                body.append(row);
+            }
             reports.forEach(report => {
                 const row = document.createElement("tr");
-                [report.title, report.app_id, report.created_at, report.status].forEach(value => {
+                const date = report.created_at ? new Date(report.created_at + (report.created_at.endsWith("Z") ? "" : "Z")) : null;
+                const time = date && !Number.isNaN(date.getTime()) ? date.toLocaleString("zh-CN", {hour12: false}) : "—";
+                [report.title, report.app_id, time].forEach(value => {
                     const cell = row.insertCell(); cell.textContent = value || "—";
                 });
+                const stateCell = row.insertCell();
+                const state = document.createElement("span");
+                const labels = {generating: "生成中", completed: "已完成", failed: "生成失败"};
+                state.className = "report-state report-state--" + (labels[report.status] ? report.status : "failed");
+                state.textContent = labels[report.status] || "状态未知";
+                stateCell.append(state);
                 const cell = row.insertCell();
+                cell.className = "col-actions";
                 if (report.status === "completed") {
                     const button = document.createElement("button");
                     button.className = "btn btn-sm";
-                    button.textContent = "下载";
+                    button.textContent = "下载 Excel";
                     button.onclick = () => downloadReport(report.id);
                     cell.append(button);
+                } else {
+                    cell.textContent = "—";
                 }
                 body.append(row);
             });
@@ -2386,6 +2405,7 @@
         setTimeout(() => URL.revokeObjectURL(link.href), 60000);
     }
 
+    document.getElementById("report-refresh").addEventListener("click", loadReports);
     document.getElementById("report-generate-form").addEventListener("submit", async event => {
         event.preventDefault();
         const message = document.getElementById("report-message");
