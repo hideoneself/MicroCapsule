@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db, utcnow
 from app.config import persist_backup_settings, persist_login_access_rules, persist_registration_setting, persist_security_policy, security_policy_values, settings
-from app.services.log_presentation import admin_audit_line, admin_audit_text, public_log_text
+from app.services.log_presentation import admin_audit_line, admin_audit_record, admin_audit_text, public_log_text
 from app.services.system_cpu import system_cpu
 from app.services.performance_history import performance_history, system_memory_stats
 from app.services.scheduled_backup import backup_status
@@ -788,7 +788,15 @@ def get_system_stats(
         uptime_str = "N/A"
 
     from app.log_utils import tail_dated_logs
-    recent_audit = [admin_audit_line(line) for line in reversed(tail_dated_logs(settings.logs_dir, "audit", 8))]
+    recent_audit = [admin_audit_record(line) for line in reversed(tail_dated_logs(settings.logs_dir, "audit", 8))]
+    actor_ids = {row['actor_id'] for row in recent_audit if row['actor_id']}
+    if actor_ids:
+        names = dict(db.query(User.id, User.username).filter(User.id.in_(actor_ids)).all())
+        for row in recent_audit:
+            if row['actor_id']:
+                row['account'] = names.get(row['actor_id'], row['account'])
+    for row in recent_audit:
+        row.pop('actor_id')
 
     now = utcnow()
     online_sessions = db.query(AuthSession).join(User, User.id == AuthSession.user_id).filter(

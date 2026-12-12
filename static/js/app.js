@@ -1125,11 +1125,22 @@
             $('#adm-backup-status').textContent = backup.day
                 ? backup.day + ' · ' + (backup.state === 'verified' ? '恢复校验通过' : '备份失败')
                 : '暂无备份记录';
+            const overall = $('#adm-overall-status');
+            const diskHigh = diskPercent !== null && diskPercent >= 90;
+            const backupFailed = backup.day && backup.state !== 'verified';
+            const needsAttention = alerts.length > 0 || diskHigh || backupFailed;
+            overall.classList.toggle('adm-overall-status--attention', !!needsAttention);
+            $('#adm-overall-label').textContent = needsAttention ? '有事项需要处理' : '平台运行正常';
+            $('#adm-overall-detail').textContent = needsAttention
+                ? [alerts.length ? alerts.length + ' 个微应用告警' : '', diskHigh ? '磁盘空间偏紧' : '', backupFailed ? '最近备份异常' : ''].filter(Boolean).join(' · ')
+                : '微应用巡检、磁盘与备份状态已更新';
             $('#adm-health-events').innerHTML = dashboardRows((data.health_events || []).map(event =>
                 '<tr>' + dashboardCells([formatHealthTime(event.created_at), event.app_id, event.message]) + '</tr>'),
                 3, '暂无巡检事件');
-            $('#adm-recent-audit').innerHTML = dashboardRows((data.recent_audit || []).map(line =>
-                '<tr>' + dashboardCells(dashboardAuditRow(line)) + '</tr>'), 5, '暂无审计记录');
+            $('#adm-recent-audit').innerHTML = dashboardRows((data.recent_audit || []).map(entry =>
+                '<tr>' + dashboardCells(typeof entry === 'string' ? dashboardAuditRow(entry) : [
+                    entry.time, entry.account, entry.ip, entry.action, entry.result,
+                ]) + '</tr>'), 5, '暂无审计记录');
             const memory = data.system_memory || {};
             $('#adm-resource-meters').innerHTML = dashboardMetric('CPU 使用率', data.cpu_percent)
                 + dashboardMetric('内存使用率', memory.total_mb > 0 ? memory.used_mb / memory.total_mb * 100 : null,
