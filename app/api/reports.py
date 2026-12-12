@@ -1,5 +1,8 @@
 """Unified report creation and download with application and report grants."""
 from pathlib import Path
+from threading import Semaphore, Thread
+from datetime import timedelta
+import shutil
 import os
 import tempfile
 import urllib.request
@@ -12,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.database import get_db, utcnow
+from app.database import get_db, utcnow, SessionLocal
 from app.models.app import MicroApp
 from app.models.report import ReportFile, ReportGrant
 from app.models.user import User
@@ -22,6 +25,8 @@ from app.services.auth import create_app_access_token
 
 router = APIRouter(prefix='/api/reports', tags=['报表中心'])
 MAX_XLSX = 25 * 1024 * 1024
+REPORT_RETENTION_DAYS = 7
+_slots = Semaphore(2)
 
 
 class GrantInput(BaseModel):
@@ -140,7 +145,43 @@ def list_reports(db: Session = Depends(get_db), user: User = Depends(require_pas
     return result
 
 
-@router.post('')
+def _generate_report(report_id, port, token):
+    try:
+        request = urllib.request.Request(
+            f'http://127.0.0.1:{port}/report.xlsx',
+            headers={'Authorization': 'Bearer ' + token},
+        )
+        with urllib.request.urlopen(request, timeout=300) as response:
+            content = response.read(MAX_XLSX + 1)
+        if len(content) > MAX_XLSX or not zipfile.is_zipfile(io.BytesIO(content)):
+            raise ValueError('invalid xlsx')
+        root = store()
+        folder = root / str(report_id)
+        folder.mkdir(mode=0o700)
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as output:
+            output.write(content)
+            temporary = output.name
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, folder / 'report.xlsx')
+        with SessionLocal() as db:
+            row = db.get(ReportFile, report_id)
+            if row and row.status == 'generating':
+                row.filename = f'report-{row.id}.xlsx'
+                row.status = 'completed'
+                row.completed_at = utcnow()
+                db.commit()
+    except Exception:
+        with SessionLocal() as db:
+            row = db.get(ReportFile, report_id)
+            if row and row.status == 'generating':
+                row.status = 'failed'
+                row.completed_at = utcnow()
+                db.commit()
+    finally:
+        _slots.release()
+
+
+@router.post('', status_code=202)
 def generate(value: GenerateInput, db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
     app = db.query(MicroApp).filter_by(app_id=value.app_id).first()
     if not app:
@@ -148,33 +189,45 @@ def generate(value: GenerateInput, db: Session = Depends(get_db), user: User = D
     permission(db, user, app, 'can_generate')
     if app.status != 'running' or not 1 <= int(app.port or 0) <= 65535 or app.execution_mode != 'service':
         raise HTTPException(409, '报表应用未运行')
-    row = ReportFile(app_id=app.app_id, user_id=user.id, title=value.title, filename='', status='generating')
-    db.add(row)
-    db.commit()
+    if not _slots.acquire(blocking=False):
+        raise HTTPException(429, '报表生成队列已满，请稍后重试')
     try:
-        request = urllib.request.Request(f'http://127.0.0.1:{app.port}/report.xlsx', headers={'Authorization': 'Bearer ' + create_app_access_token({'id': user.id, 'username': user.username, 'role': user.role, 'password_version': user.password_version}, app.app_id)})
-        with urllib.request.urlopen(request, timeout=60) as response:
-            content = response.read(MAX_XLSX + 1)
-        if len(content) > MAX_XLSX or not zipfile.is_zipfile(io.BytesIO(content)):
-            raise ValueError('invalid xlsx')
-        root = store()
-        folder = root / str(row.id)
-        folder.mkdir(mode=0o700)
-        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as output:
-            output.write(content)
-            temporary = output.name
-        os.chmod(temporary, 0o600)
-        os.replace(temporary, folder / 'report.xlsx')
-        row.filename = f'report-{row.id}.xlsx'
-        row.status = 'completed'
-        row.completed_at = utcnow()
+        token = create_app_access_token({
+            'id': user.id, 'username': user.username, 'role': user.role,
+            'password_version': user.password_version,
+        }, app.app_id)
+        row = ReportFile(app_id=app.app_id, user_id=user.id, title=value.title, filename='', status='generating')
+        db.add(row)
         db.commit()
+        Thread(target=_generate_report, args=(row.id, int(app.port), token), daemon=True,
+               name=f'report-{row.id}').start()
+        return {'id': row.id, 'status': 'generating'}
     except Exception:
-        row.status = 'failed'
-        row.completed_at = utcnow()
+        _slots.release()
+        raise
+
+
+def prune_reports():
+    cutoff = utcnow().replace(tzinfo=None) - timedelta(days=REPORT_RETENTION_DAYS)
+    with SessionLocal() as db:
+        rows = (db.query(ReportFile).filter(ReportFile.status.in_(['completed', 'failed']),
+                                           ReportFile.completed_at < cutoff)
+                .order_by(ReportFile.id).limit(100).all())
+        for row in rows:
+            folder = store() / str(row.id)
+            if folder.is_dir() and not folder.is_symlink():
+                shutil.rmtree(folder)
+            db.delete(row)
         db.commit()
-        raise HTTPException(502, '报表生成失败') from None
-    return {'id': row.id, 'status': row.status}
+
+
+def interrupt_reports():
+    with SessionLocal() as db:
+        rows = db.query(ReportFile).filter_by(status='generating').all()
+        for row in rows:
+            row.status = 'failed'
+            row.completed_at = utcnow()
+        db.commit()
 
 
 @router.get('/{report_id}/download')

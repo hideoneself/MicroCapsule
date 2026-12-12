@@ -21,6 +21,7 @@ from app.services.login_security import SecurityPolicy, prune_login_security
 
 _stop = threading.Event()
 _thread = None
+_last_report_cleanup_day = None
 logger = logging.getLogger(__name__)
 
 
@@ -145,6 +146,7 @@ def maintain_app(row, db):
 
 
 def poll():
+    global _last_report_cleanup_day
     with SessionLocal() as db:
         rows = db.query(MicroApp).filter(MicroApp.runtime_type == 'python').all()
         app_health_monitor.retain({row.app_id for row in rows if row.status in ('running', 'error')})
@@ -188,6 +190,11 @@ def poll():
     from app.main import _cleanup_old_logs
     _cleanup_old_logs()
     poll_backup()
+    today = datetime.datetime.now().date()
+    if _last_report_cleanup_day != today:
+        from app.api.reports import prune_reports
+        prune_reports()
+        _last_report_cleanup_day = today
 
 
 def _loop():

@@ -2368,7 +2368,10 @@
                 }
                 body.append(row);
             });
-            message.textContent = "";
+            message.textContent = reports.some(report => report.status === "generating") ? "报表正在后台生成，完成后可下载" : "";
+            if (reports.some(report => report.status === "generating")) {
+                setTimeout(() => { if (state.currentPage === "reports") loadReports(); }, 5000);
+            }
         } catch (error) { message.textContent = error.message; }
     }
 
