@@ -90,6 +90,21 @@ test('manual logout keeps browser credentials until server revocation and restor
     assert.equal(b.node('user-name').textContent, 'admin', 'failed revocation restores the signed-in identity');
 });
 
+test('interface management navigation follows role or explicit interface access', async () => {
+    const ordinary = browser();
+    await ordinary.login('user', 2);
+    assert.equal(ordinary.node('nav-managed-apis').classList.contains('hidden'), true);
+    ordinary.request('/managed/access').reply({allowed:true,items:[]});
+    await tick();
+    assert.equal(ordinary.node('nav-managed-apis').classList.contains('hidden'), false);
+    assert.equal(ordinary.node('nav-admin-group').classList.contains('hidden'), true);
+
+    const developer = browser();
+    await developer.login('developer', 3);
+    assert.equal(developer.node('nav-managed-apis').classList.contains('hidden'), false);
+    assert.equal(developer.node('nav-admin-group').classList.contains('hidden'), true);
+});
+
 test('manual logout removes browser credentials only after server confirms revocation', async () => {
     const b = browser({}, {now:Date.now()}, {}, {locks:{request:(_name, operation)=>operation()}}, false);
     await b.login('admin',1);
@@ -1252,4 +1267,64 @@ test('open login dialog hides both registration controls when the server disable
     b.node('reg-password').value = 'some-password';
     await b.node('register-form').fire('submit');
     assert.equal(b.calls.length, actions);
+});
+
+
+test('administrator dashboard refreshes at 15 seconds without overlapping and aborts on navigation', async () => {
+    const b = browser();
+    await b.login('admin', 1);
+    b.window.navigate('admin-dashboard');
+    const pending = b.request('/admin/stats');
+    const interval = [...b.intervals.values()].find(timer => timer.ms === 15000);
+    assert.ok(interval);
+    interval.fn();
+    assert.equal(b.calls.filter(call => call.url.endsWith('/admin/stats')).length, 1);
+    pending.reply({running_apps:1,total_apps:2,online_sessions:3,
+        unhealthy_apps:[{name:'<Demo>',app_id:'demo',restart_limit:2,restart_count:1}],
+        recent_audit:['[2026-12-08 10:00:00] 登录成功 | 账号: test | 来源 IP: 192.0.2.1']});
+    await tick();
+    assert.equal(b.node('adm-stat-running').textContent, '1 / 2');
+    assert.match(b.node('adm-health-current').innerHTML, /&lt;Demo&gt;.*data-appid="demo"/);
+    assert.match(b.node('adm-recent-audit').innerHTML, /192\.0\.2\.1/);
+    interval.fn();
+    const refresh = b.request('/admin/stats');
+    b.window.navigate('admin-users');
+    assert.equal(refresh.options.signal.aborted, true);
+    assert.ok(![...b.intervals.values()].some(timer => timer.ms === 15000));
+});
+
+
+test('app details expose only a one-off check for running services and a policy editor for stopped services', async () => {
+    const b = browser();
+    await b.login('admin', 1);
+    const app = {app_id:'demo', name:'Demo', status:'running', runtime_backend:'native',
+        runtime_type:'python', execution_mode:'service', can_manage:true, health_path:'/health',
+        restart_limit:2, max_memory_mb:256, max_disk_mb:1024};
+    b.window.navigate('detail',{appId:'demo'});
+    b.request('/apps/demo/detail').reply(app);
+    await tick();
+    assert.equal(b.node('app-policy-panel').hidden, false);
+    assert.equal(b.node('btn-save-app-policy').disabled, true);
+    assert.equal(b.node('btn-check-app-health').disabled, false);
+    const pending = b.node('btn-check-app-health').onclick();
+    const check = b.request('/apps/demo/health-check');
+    assert.equal(check.options.method, 'POST');
+    check.reply({healthy:true, checked_at:'2026-12-08T14:00:00Z'});
+    await pending;
+    assert.match(b.node('app-policy-status').textContent,/检查通过/);
+
+    b.window.navigate('detail',{appId:'demo'});
+    b.request('/apps/demo/detail').reply({...app,status:'stopped'});
+    await tick();
+    assert.equal(b.node('btn-save-app-policy').disabled, false);
+    assert.equal(b.node('btn-check-app-health').disabled, true);
+    b.node('policy-restart-limit').value = '3';
+    const saving = b.node('app-policy-form').onsubmit({preventDefault(){}});
+    const save = b.request('/apps/demo/policy');
+    assert.equal(JSON.parse(save.options.body).restart_limit, 3);
+    save.reply({message:'saved'});
+    await tick();
+    b.request('/apps/demo/detail').reply({...app,status:'stopped',restart_limit:3});
+    await saving;
+    assert.match(b.node('app-policy-status').textContent,/已保存/);
 });
