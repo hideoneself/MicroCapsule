@@ -1,13 +1,17 @@
 # 微舱（MicroCapsule）离线微应用托管平台
 
-当前正式版：[v1.7.0](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.7.0)。默认分支 `main` 已同步该版本的程序源码，源码版本见 [VERSION](VERSION)。
+当前正式版：[v1.8.3](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.3)。默认分支 `main` 同步该版本的程序源码，源码版本见 [VERSION](VERSION)。
 
 面向企业内网隔离环境的微应用自动化托管与调度平台，支持微应用的
 上传、静态扫描、沙箱运行、定时调度、日志审计与平台在线升级。
 
 ## 当前版本
 
-本版包含接口授权预览、定时任务历史、平台 SQLite 定时备份、微应用上传预检和本机 Python 微应用回滚，以及宿主 CPU／内存趋势与健康告警确认。
+本版包含独立的接口管理入口、管理员接口授权与审计、异步报表生成与七天文件保留、定时任务历史、平台 SQLite 定时备份、微应用上传预检和本机 Python 微应用回滚，以及宿主 CPU／内存趋势与健康告警确认。
+
+一级「接口管理」对管理员、开发者及已有有效接口授权的账号可见。开发者和获授权账号只能查看自己拥有或可调用的接口；只有管理员能新增或更新授权。「系统管理 → 接口授权与审计」仅管理员可见，集中展示现有授权、撤销操作与最近接口审计。接入方法见[接口管理说明](docs/managed-api-registration.md)。
+
+「报表中心」只列出声明支持报表生成的微应用；报表生成异步执行，记录支持分页，完成后可下载。生成文件默认保留七天，每天清理一次；管理员在「系统管理 → 报表权限」为账号授予相应应用的报表权限。
 
 代码部署可通过 [OCI 服务单元](deploy/systemd/microcapsule-oci.service) 接入 Podman。原生 OCI 上传要求服务已配置并就绪，主服务通过 `MICROCAPSULE_OCI_WORKER_SOCKET` 访问本地代理。参考单元使用 `/opt/microcapsule` 安装路径以及已配置 rootless UID/GID 映射的 `micro` 账号。上传的 ZIP 根目录包含 `config.json` 和 `image.tar`。签名升级包用于已有平台，Podman 和配套 systemd 配置需在宿主机上准备。
 
