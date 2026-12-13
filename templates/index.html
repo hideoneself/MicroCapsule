@@ -274,24 +274,20 @@
 
             <!-- ===================== 系统管理 ===================== -->
             <section class="page" id="page-admin-users">
-                <div class="page-header">
-                    <h1>系统管理</h1>
-                    <p class="page-desc">系统管理</p>
+                <div class="page-header admin-page-heading">
+                    <div><h1>用户管理</h1><p class="page-desc">查找账号、调整角色与应用权限，管理登录设备</p></div>
+                    <button class="btn btn-primary" id="btn-create-user">+ 创建用户</button>
                 </div>
-
-
-
-                <div class="admin-section">
-                        <h3 style="font-size:15px;font-weight:600;margin-bottom:12px;color:var(--text-primary);">用户管理</h3>
-                        <div class="admin-toolbar" style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;align-items:center;">
-                            <button class="btn btn-primary" id="btn-create-user">+ 创建用户</button>
-                            <select id="admin-role-filter" style="background:var(--navy-700);color:var(--text-primary);border:1px solid var(--border-color);padding:7px 12px;border-radius:6px;font-size:13px;outline:none;">
+                <div class="admin-section admin-users-section">
+                        <div class="admin-list-heading"><div><h2>账号列表</h2><p id="admin-users-count" role="status" aria-live="polite">正在加载账号</p></div></div>
+                        <div class="admin-users-toolbar">
+                            <label class="admin-users-search"><span>搜索账号</span><input type="search" id="admin-user-search" placeholder="用户名或显示名称" autocomplete="off" /></label>
+                            <label class="admin-users-filter"><span>账号角色</span><select id="admin-role-filter">
                                 <option value="all">全部角色</option>
                                 <option value="admin">管理员</option>
                                 <option value="developer">开发者</option>
                                 <option value="user">普通用户</option>
-                            </select>
-                            <input type="text" id="admin-user-search" placeholder="搜索用户名..." style="padding:7px 12px;border-radius:6px;border:1px solid var(--border-color);background:var(--navy-700);color:var(--text-primary);font-size:13px;outline:none;max-width:220px;flex:1;" />
+                            </select></label>
                         </div>
                         <div class="table-container">
                             <table class="data-table" id="admin-users-table">
@@ -310,6 +306,7 @@
             <section class="page" id="page-admin-security">
                 <div class="page-header">
                     <h1>登录与会话安全</h1>
+                    <p class="page-desc">控制新账号注册、登录限制与会话有效期</p>
                 </div>
                 <section class="security-policy-card" aria-labelledby="registration-title">
                     <div class="security-policy-heading">
@@ -323,19 +320,25 @@
                 </section>
                 <section class="security-policy-card" aria-labelledby="security-policy-title">
                     <div class="security-policy-heading">
-                        <h2 id="security-policy-title">安全策略</h2>
+                        <div><h2 id="security-policy-title">安全策略</h2><p class="session-help">分别设置登录失败保护、会话期限与记录清理。</p></div>
                         <button type="button" class="btn btn-sm" id="btn-security-policy-reload">重新加载</button>
                     </div>
-                    <form id="security-policy-form" class="security-policy-grid" novalidate>
+                    <form id="security-policy-form" class="security-policy-grid security-settings-grid" novalidate>
+                        <fieldset class="security-setting-group"><legend>登录失败保护</legend>
                         <label>账号失败次数<input name="account_failure_limit" type="number" min="3" max="20" required></label>
                         <label>账号锁定（分钟）<input name="account_lock_seconds" data-multiplier="60" type="number" min="1" max="1440" required></label>
                         <label>IP 尝试次数<input name="ip_attempt_limit" type="number" min="3" max="100" required></label>
                         <label>IP 窗口（秒）<input name="ip_window_seconds" type="number" min="10" max="3600" required></label>
+                        </fieldset>
+                        <fieldset class="security-setting-group"><legend>会话有效期</legend>
                         <label>会话期限（小时）<input name="session_lifetime_seconds" data-multiplier="3600" type="number" min="1" max="168" required></label>
                         <label>空闲期限（分钟）<input name="session_idle_seconds" data-multiplier="60" type="number" min="5" max="1440" required></label>
                         <label>活动写入（秒）<input name="session_touch_seconds" type="number" min="10" max="3600" required></label>
+                        </fieldset>
+                        <fieldset class="security-setting-group"><legend>记录清理</legend>
                         <label>记录保留（小时）<input name="retention_seconds" data-multiplier="3600" type="number" min="1" max="8760" required></label>
                         <label>清理批次<input name="prune_batch_size" type="number" min="1" max="5000" required></label>
+                        </fieldset>
                         <div class="security-policy-actions"><button type="submit" class="btn btn-primary" id="btn-security-policy-save" disabled>保存安全策略</button></div>
                     </form>
                     <p id="security-policy-status" class="security-policy-status" role="status" aria-live="polite" aria-atomic="true"></p>
@@ -360,19 +363,23 @@
             <section class="page" id="page-admin-managed-apis">
                 <div class="page-header">
                     <h1>接口管理</h1>
-                    <p class="page-desc">给指定用户授权微应用的只读接口</p>
+                    <p class="page-desc">指定授权用户、微应用与数据范围，并查看现有授权</p>
                 </div>
-                <section class="admin-section">
-                    <h2>新增或更新授权</h2>
+                <section class="admin-section managed-api-section">
+                    <div class="admin-list-heading"><div><h2>新增或更新授权</h2><p>先选应用与接口，再设置授权用户、数据范围和有效期</p></div></div>
                     <p id="managed-api-endpoint" class="page-desc"></p>
-                    <form id="managed-api-grant-form" class="security-policy-grid">
+                    <form id="managed-api-grant-form" class="security-policy-grid managed-grant-grid">
+                        <fieldset class="managed-grant-group"><legend>授权对象</legend>
                         <label>微应用<select id="managed-api-app" name="app_id" required></select></label>
                         <label>接口<select id="managed-api-operation" name="operation" required></select></label>
                         <div class="managed-user-picker"><label for="managed-user-search">授权用户</label><input id="managed-user-search" type="search" maxlength="64" placeholder="搜索并选择用户" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="managed-user-options" aria-expanded="false" required><input id="managed-api-user" name="user_id" type="hidden"><div id="managed-user-options" class="reports-user-options" role="listbox" hidden></div></div>
+                        </fieldset>
+                        <fieldset class="managed-grant-group"><legend>数据范围与期限</legend>
                         <label data-managed-scope>数据表<input name="table" maxlength="64"></label>
                         <label>有效天数（留空为长期）<input name="valid_days" type="number" min="1" max="365"></label>
                         <label data-managed-scope>允许读取的字段（每行一个）<textarea name="columns" rows="4"></textarea></label>
                         <label data-managed-scope>行过滤（可选，每行一个）<textarea name="filters" rows="4" placeholder="department=销售部"></textarea></label>
+                        </fieldset>
                         <div class="security-policy-actions">
                             <button class="btn" id="btn-preview-managed-grant" type="button">测试授权</button>
                             <button class="btn btn-primary" id="btn-save-managed-grant" type="submit" disabled>保存或更新授权</button>
@@ -382,7 +389,7 @@
                     <pre id="managed-api-preview" class="security-policy-status" aria-live="polite"></pre>
                 </section>
                 <section class="admin-section">
-                    <h2>现有授权</h2>
+                    <div class="admin-list-heading"><div><h2>现有授权</h2><p id="managed-grants-count" role="status">正在加载授权</p></div></div>
                     <div class="table-container">
                         <table class="data-table"><thead><tr><th>用户</th><th>微应用 / 接口</th><th>数据范围</th><th>到期时间</th><th>操作</th></tr></thead><tbody id="managed-api-grants"></tbody></table>
                     </div>

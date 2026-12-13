@@ -2223,14 +2223,17 @@
             if (!isCurrent() || version !== adminUserRequest) return;
             adminUsersData = res.items;
             adminUserPage = page;
+            document.getElementById('admin-users-count').textContent = '匹配 ' + res.total + ' 个账号';
             previous.disabled = page <= 1;
             next.disabled = page * 50 >= res.total;
             document.getElementById('admin-users-page').textContent = page + ' / ' + Math.max(1, Math.ceil(res.total / 50));
             DOM.adminUsersTable.innerHTML = res.items.length ? res.items.map(renderUserRow).join('')
                 : '<tr><td colspan="8">未找到匹配的用户</td></tr>';
         } catch (err) {
-            if (isCurrent() && version === adminUserRequest) DOM.adminUsersTable.innerHTML =
-                '<tr><td colspan="8">' + escapeHtml(err.message) + '</td></tr>';
+            if (isCurrent() && version === adminUserRequest) {
+                document.getElementById('admin-users-count').textContent = '账号加载失败';
+                DOM.adminUsersTable.innerHTML = '<tr><td colspan="8">' + escapeHtml(err.message) + '</td></tr>';
+            }
         }
     }
 
@@ -3266,6 +3269,7 @@ function formatTime(iso) {
         const priorApp = appSelect.value;
         const priorOperation = $('#managed-api-operation').value;
         managedApps = data.apps || [];
+        $('#managed-grants-count').textContent = '共 ' + (data.grants || []).length + ' 条授权';
         appSelect.innerHTML = '<option value="">选择微应用</option>' + managedApps.map(app =>
             '<option value="' + escapeHtml(app.app_id) + '">' + escapeHtml(app.name)
             + ' (' + escapeHtml(app.app_id) + ')</option>').join('');

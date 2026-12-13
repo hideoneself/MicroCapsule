@@ -1099,6 +1099,27 @@ code {
 .security-policy-heading h2 { margin-top: 2px; font-size: 16px; }
 .security-policy-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
 .security-policy-grid label { display: grid; gap: 6px; color: var(--text-secondary); font-size: 12px; }
+.admin-page-heading { display:flex; justify-content:space-between; align-items:center; gap:18px; }
+.admin-page-heading .page-desc { margin-bottom:0; }
+.admin-list-heading { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:18px; }
+.admin-list-heading h2 { margin:0 0 4px; font-size:16px; font-weight:650; color:var(--text-primary); }
+.admin-list-heading p { margin:0; color:var(--text-secondary); font-size:12px; line-height:1.5; }
+.admin-users-toolbar { display:flex; gap:12px; align-items:end; flex-wrap:wrap; margin-bottom:18px; }
+.admin-users-toolbar label { display:grid; gap:6px; color:var(--text-secondary); font-size:12px; }
+.admin-users-search { flex:1 1 230px; max-width:360px; }
+.admin-users-filter { flex:0 1 170px; }
+.admin-users-toolbar :is(input,select) { width:100%; min-height:40px; padding:8px 11px; border:1px solid var(--border-color); border-radius:var(--radius); background:var(--navy-900); color:var(--text-primary); font:inherit; font-size:13px; }
+.admin-users-toolbar :is(input,select):focus-visible,.managed-api-section :is(input,select,textarea,button):focus-visible { outline:2px solid var(--cyan-400); outline-offset:2px; }
+.admin-users-section .table-container { overflow-x:auto; }
+.admin-users-section .data-table { min-width:900px; }
+.admin-users-section .data-table td:last-child { min-width:250px; }
+.security-settings-grid { grid-template-columns:repeat(3,minmax(0,1fr)); align-items:start; }
+.security-setting-group,.managed-grant-group { min-width:0; margin:0; padding:16px; border:1px solid var(--border-color); border-radius:var(--radius-lg); background:rgba(255,255,255,.02); display:grid; gap:13px; }
+.security-setting-group legend,.managed-grant-group legend { padding:0 6px; color:var(--text-primary); font-size:13px; font-weight:650; }
+.security-setting-group label { align-content:start; }
+.managed-grant-grid { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
+.managed-grant-group { align-content:start; }
+.managed-grant-grid .security-policy-actions { margin-top:2px; }
 .security-policy-grid :is(input,textarea,select) { width: 100%; padding: 9px 10px; border: 1px solid var(--border-color); border-radius: var(--radius); background: var(--navy-900); color: var(--text-primary); font: inherit; font-variant-numeric: tabular-nums; }
 .login-access-grid { grid-template-columns: repeat(4,minmax(0,1fr)); margin-top: 16px; }
 .login-access-grid textarea { resize: vertical; }
@@ -1106,7 +1127,12 @@ code {
 .security-policy-status { min-height: 24px; margin-top: 10px; }
 .session-dialog :is(button,input):focus-visible,.security-policy-card :is(button,input,textarea):focus-visible { outline: 2px solid var(--cyan-400); outline-offset: 3px; }
 @media (max-width: 760px) { .security-policy-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 960px) { .security-settings-grid { grid-template-columns:1fr 1fr; } }
+@media (max-width: 760px) { .managed-grant-grid,.security-settings-grid { grid-template-columns:1fr; } }
 @media (max-width: 600px) {
+    .admin-page-heading { align-items:flex-start; flex-direction:column; }
+    .admin-page-heading .btn { width:100%; }
+    .admin-users-search,.admin-users-filter { max-width:none; flex-basis:100%; }
     .session-dialog { padding: 17px; max-height: calc(100dvh - 24px); }
     .session-ledger-row { grid-template-columns: 7px minmax(0,1fr); }
     .session-ledger-row > .btn { grid-column: 2; justify-self: start; }
