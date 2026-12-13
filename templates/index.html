@@ -360,21 +360,26 @@
                 </section>
             </section>
 
-            <section class="page" id="page-admin-managed-apis">
-                <div class="page-header">
-                    <h1>接口管理</h1>
-                    <p class="page-desc">指定授权用户、微应用与数据范围，并查看现有授权</p>
+            <section class="page managed-api-page" id="page-admin-managed-apis">
+                <div class="page-header managed-api-header">
+                    <div><span class="managed-api-eyebrow">系统管理 / 访问控制</span><h1>接口管理</h1><p class="page-desc">为指定账号开放微应用接口，并控制可读取的数据范围</p></div>
+                </div>
+                <div class="managed-api-overview" aria-label="接口管理概览">
+                    <div><span>已登记微应用</span><strong id="managed-app-count">—</strong></div>
+                    <div><span>授权记录</span><strong id="managed-grant-count">—</strong></div>
+                    <div><span>近期审计记录</span><strong id="managed-audit-count">—</strong></div>
                 </div>
                 <section class="admin-section managed-api-section">
                     <div class="admin-list-heading"><div><h2>新增或更新授权</h2><p>先选应用与接口，再设置授权用户、数据范围和有效期</p></div></div>
-                    <p id="managed-api-endpoint" class="page-desc"></p>
+                    <p id="managed-api-endpoint" class="managed-api-endpoint"></p>
                     <form id="managed-api-grant-form" class="security-policy-grid managed-grant-grid">
-                        <fieldset class="managed-grant-group"><legend>授权对象</legend>
+                        <fieldset class="managed-grant-group managed-grant-target"><legend><span>01</span> 选择授权对象</legend>
                         <label>微应用<select id="managed-api-app" name="app_id" required></select></label>
                         <label>接口<select id="managed-api-operation" name="operation" required></select></label>
                         <div class="managed-user-picker"><label for="managed-user-search">授权用户</label><input id="managed-user-search" type="search" maxlength="64" placeholder="搜索并选择用户" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="managed-user-options" aria-expanded="false" required><input id="managed-api-user" name="user_id" type="hidden"><div id="managed-user-options" class="reports-user-options" role="listbox" hidden></div></div>
                         </fieldset>
-                        <fieldset class="managed-grant-group"><legend>数据范围与期限</legend>
+                        <fieldset class="managed-grant-group managed-grant-scope"><legend><span>02</span> 设置数据范围与期限</legend>
+                        <p id="managed-scope-hint" class="managed-scope-hint">先选择接口以查看可配置的数据范围。</p>
                         <label data-managed-scope>数据表<input name="table" maxlength="64"></label>
                         <label>有效天数（留空为长期）<input name="valid_days" type="number" min="1" max="365"></label>
                         <label data-managed-scope>允许读取的字段（每行一个）<textarea name="columns" rows="4"></textarea></label>
@@ -395,7 +400,7 @@
                     </div>
                 </section>
                 <section class="admin-section">
-                    <h2>最近接口审计</h2>
+                    <div class="admin-list-heading"><div><h2>最近接口审计</h2><p>授权变更与接口调用记录</p></div></div>
                     <div class="table-container">
                         <table class="data-table"><thead><tr><th>时间</th><th>用户 ID</th><th>接口</th><th>操作</th><th>结果</th></tr></thead><tbody id="managed-api-audit"></tbody></table>
                     </div>

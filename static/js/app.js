@@ -3247,9 +3247,14 @@ function formatTime(iso) {
         for (const field of $('#managed-api-grant-form').querySelectorAll('[data-managed-scope]')) {
             field.classList.toggle('hidden', !scoped);
         }
+        $('.managed-grant-scope').classList.toggle('is-fixed-scope', !!endpoint && !scoped);
         $('#managed-api-endpoint').textContent = endpoint
             ? 'GET ' + endpoint.path
             : '所选微应用尚未登记只读接口';
+        $('#managed-scope-hint').textContent = !endpoint
+            ? '先选择接口以查看可配置的数据范围。'
+            : scoped ? '可限定数据表、字段和行过滤；留空的条件按接口规则处理。'
+                : '此接口的数据范围由微应用预先定义，仅需设置有效期。';
         $('#btn-save-managed-grant').disabled = !endpoint;
     }
 
@@ -3269,6 +3274,9 @@ function formatTime(iso) {
         const priorApp = appSelect.value;
         const priorOperation = $('#managed-api-operation').value;
         managedApps = data.apps || [];
+        $('#managed-app-count').textContent = managedApps.filter(app => app.operations?.length).length;
+        $('#managed-grant-count').textContent = (data.grants || []).length;
+        $('#managed-audit-count').textContent = (data.audit || []).length;
         $('#managed-grants-count').textContent = '共 ' + (data.grants || []).length + ' 条授权';
         appSelect.innerHTML = '<option value="">选择微应用</option>' + managedApps.map(app =>
             '<option value="' + escapeHtml(app.app_id) + '">' + escapeHtml(app.name)
