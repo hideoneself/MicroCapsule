@@ -131,7 +131,9 @@ async def proxy_micro_app(app_id: str, path: str, request: Request):
         app = db.query(MicroApp).filter_by(app_id=app_id).first()
         if app.status != 'running' or app.port <= 0:
             raise HTTPException(503, '微应用未运行')
-        audit_logger.info('user=%s action=access_app app_id=%s method=%s', user.username, app_id, request.method)
+        # Record deliberate navigation and writes, not every CSS/JS/image request.
+        if not path or path == '/' or request.method not in ('GET', 'HEAD', 'OPTIONS'):
+            audit_logger.info('user=%s action=access_app app_id=%s method=%s', user.username, app_id, request.method)
         # 构造目标 URL（过滤掉内部使用的 token 参数）
         clean_params = [(k, v) for k, v in request.query_params.multi_items() if k not in ("token", "ticket")]
         # ASGI path is decoded: quote delimiters so they cannot become a

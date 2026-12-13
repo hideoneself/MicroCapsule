@@ -1138,9 +1138,10 @@
                 '<tr>' + dashboardCells([formatHealthTime(event.created_at), event.app_id, event.message]) + '</tr>'),
                 3, '暂无巡检事件');
             $('#adm-recent-audit').innerHTML = dashboardRows((data.recent_audit || []).map(entry =>
-                '<tr>' + dashboardCells(typeof entry === 'string' ? dashboardAuditRow(entry) : [
-                    entry.time, entry.account, entry.ip, entry.action, entry.result,
-                ]) + '</tr>'), 5, '暂无审计记录');
+                '<tr>' + dashboardCells(typeof entry === 'string' ? [
+                    ...dashboardAuditRow(entry).slice(0, 3), '—', ...dashboardAuditRow(entry).slice(3),
+                ] : [entry.time, entry.account, entry.ip, entry.app, entry.action, entry.result]) + '</tr>'),
+                6, '暂无审计记录');
             const memory = data.system_memory || {};
             $('#adm-resource-meters').innerHTML = dashboardMetric('CPU 使用率', data.cpu_percent)
                 + dashboardMetric('内存使用率', memory.total_mb > 0 ? memory.used_mb / memory.total_mb * 100 : null,

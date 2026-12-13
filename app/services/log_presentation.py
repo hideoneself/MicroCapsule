@@ -39,6 +39,11 @@ _LOGIN_AUDIT = re.compile(
     r'(?:(?:result=success role=(?:admin|developer|user))|'
     r'(?:result=failed reason=(?:login_access_rules|ip_rate_limited|account_locked|wrong_credentials)))'
 )
+_ACCESS_AUDIT = re.compile(
+    r' AUDIT user=(?P<user>[a-zA-Z0-9_]{3,32}) action=access_app '
+    r'app_id=(?P<app>[A-Za-z0-9][A-Za-z0-9_-]{0,63}) '
+    r'method=(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)'
+)
 
 
 def admin_audit_line(line):
@@ -80,7 +85,8 @@ def admin_audit_record(line):
 
     timestamp = _TIMESTAMP.match(line)
     record = {'time': timestamp[1] if timestamp else '—', 'account': '未记录',
-              'ip': '未记录', 'action': '其他审计事件', 'result': '未记录', 'actor_id': None}
+              'ip': '未记录', 'app': '—', 'action': '其他审计事件',
+              'result': '未记录', 'actor_id': None, 'app_id': None}
     if not timestamp:
         return record
     body = line[timestamp.end():]
@@ -91,6 +97,11 @@ def admin_audit_record(line):
                           action='账号登录', result='成功' if 'result=success' in body else '失败')
         except ValueError:
             pass
+        return record
+    access = _ACCESS_AUDIT.fullmatch(body)
+    if access:
+        record.update(account=access['user'], app_id=access['app'],
+                      action='访问应用', result='已授权')
         return record
     if not body.startswith(' AUDIT {'):
         return record
@@ -109,12 +120,12 @@ def admin_audit_record(line):
         return record
     action = event.get('action')
     if set(event) == {'actor', 'app', 'action', 'result'} and type(action) is str and action in _APP_AUDIT_ACTIONS:
-        record.update(action=_APP_AUDIT_ACTIONS[action], result=_APP_AUDIT_RESULTS[result],
+        record.update(app_id=app_id or None, action=_APP_AUDIT_ACTIONS[action], result=_APP_AUDIT_RESULTS[result],
                       actor_id=actor, account='系统任务' if actor == 0 else '用户 #' + str(actor))
     elif set(event) == {'actor', 'target_user', 'app', 'permission', 'result'}:
         target = event['target_user']
         if (type(target) is int and 0 <= target <= 2147483647
                 and type(event['permission']) is str and event['permission'] in ('none', 'access', 'manage')):
-            record.update(action='修改应用授权', result=_APP_AUDIT_RESULTS[result],
+            record.update(app_id=app_id or None, action='修改应用授权', result=_APP_AUDIT_RESULTS[result],
                           actor_id=actor, account='系统任务' if actor == 0 else '用户 #' + str(actor))
     return record

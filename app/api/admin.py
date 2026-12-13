@@ -788,15 +788,36 @@ def get_system_stats(
         uptime_str = "N/A"
 
     from app.log_utils import tail_dated_logs
-    recent_audit = [admin_audit_record(line) for line in reversed(tail_dated_logs(settings.logs_dir, "audit", 8))]
+    recent_audit = [admin_audit_record(line) for line in reversed(tail_dated_logs(settings.logs_dir, "audit", 500))]
+    # Repeated proxied asset requests are noise in the overview. Keep the latest
+    # visit for each account and app; leave lifecycle and login events intact.
+    seen_visits = set()
+    compact_audit = []
+    for row in recent_audit:
+        if row['action'] == '访问应用':
+            key = (row['account'], row['app_id'])
+            if key in seen_visits:
+                continue
+            seen_visits.add(key)
+        compact_audit.append(row)
+        if len(compact_audit) == 12:
+            break
+    recent_audit = compact_audit
     actor_ids = {row['actor_id'] for row in recent_audit if row['actor_id']}
     if actor_ids:
         names = dict(db.query(User.id, User.username).filter(User.id.in_(actor_ids)).all())
         for row in recent_audit:
             if row['actor_id']:
                 row['account'] = names.get(row['actor_id'], row['account'])
+    app_ids = {row['app_id'] for row in recent_audit if row['app_id']}
+    if app_ids:
+        app_names = dict(db.query(MicroApp.app_id, MicroApp.name).filter(MicroApp.app_id.in_(app_ids)).all())
+        for row in recent_audit:
+            if row['app_id'] in app_names:
+                row['app'] = app_names[row['app_id']]
     for row in recent_audit:
         row.pop('actor_id')
+        row.pop('app_id')
 
     now = utcnow()
     online_sessions = db.query(AuthSession).join(User, User.id == AuthSession.user_id).filter(
