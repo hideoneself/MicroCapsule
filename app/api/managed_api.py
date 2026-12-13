@@ -59,6 +59,37 @@ def _audit(db, user_id, endpoint, action, result, target_user_id=None):
     ))
 
 
+@router.get("/managed/access")
+def my_access(db: Session = Depends(get_db), user: User = Depends(require_password_changed)):
+    """Only expose the caller's registered or explicitly granted interfaces."""
+    now = _current_time()
+    grants = db.query(ManagedApiGrant).filter_by(user_id=user.id).all()
+    by_app = {}
+    for grant in grants:
+        if grant.expires_at is None or grant.expires_at > now:
+            by_app.setdefault(grant.micro_app_id, {})[grant.operation] = grant
+    apps = db.query(MicroApp).order_by(MicroApp.name, MicroApp.id).all()
+    items = []
+    for app in apps:
+        owned = user.role == 'developer' and app.owner_id == user.id
+        app_grants = by_app.get(app.id, {})
+        if not owned and not app_grants:
+            continue
+        operations = registered_operations(app, settings.apps_dir) if not settings.docker_enabled else []
+        for operation in operations:
+            grant = app_grants.get(operation.grant_key)
+            if not owned and not grant:
+                continue
+            items.append({
+                'app_id': app.app_id, 'app_name': app.name,
+                'operation': operation.operation, 'label': operation.label,
+                'path': f'/api/managed/{app.app_id}/{operation.operation}',
+                'permission': 'granted' if grant else 'owner',
+                'expires_at': grant.expires_at.isoformat() + 'Z' if grant and grant.expires_at else None,
+            })
+    return {'allowed': user.role in ('admin', 'developer') or bool(items), 'items': items}
+
+
 @router.get("/admin/managed-apis")
 def catalog(db: Session = Depends(get_db), _admin: User = Depends(admin_required),
             _changed: User = Depends(require_password_changed)):

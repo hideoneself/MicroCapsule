@@ -28,6 +28,7 @@
                     <span class="nav-icon">◎</span> <span>上传应用</span>
                 </a>
                 <a class="nav-item" data-page="reports" href="#" id="nav-reports"><span class="nav-icon">▤</span> <span>报表中心</span></a>
+                <a class="nav-item hidden" data-page="managed-apis" href="#" id="nav-managed-apis"><span class="nav-icon">⇄</span> <span>接口管理</span></a>
                 <a class="nav-item" data-page="tasks" href="#" id="nav-tasks">
                     <span class="nav-icon">⏰</span> <span>定时任务</span>
                 </a>
@@ -45,8 +46,8 @@
                         <a class="nav-item nav-child" data-page="admin-security" href="#">
                             <span class="nav-icon" aria-hidden="true">🔒</span> <span>登录与会话安全</span>
                         </a>
-                        <a class="nav-item nav-child" data-page="admin-managed-apis" href="#">
-                            <span class="nav-icon" aria-hidden="true">⇄</span> <span>接口管理</span>
+                        <a class="nav-item nav-child" data-page="admin-api-records" href="#">
+                            <span class="nav-icon" aria-hidden="true">▦</span> <span>接口授权与审计</span>
                         </a>
                         <a class="nav-item nav-child" data-page="admin-reports" href="#">
                             <span class="nav-icon" aria-hidden="true">▤</span> <span>报表权限</span>
@@ -360,16 +361,11 @@
                 </section>
             </section>
 
-            <section class="page managed-api-page" id="page-admin-managed-apis">
+            <section class="page managed-api-page" id="page-managed-apis">
                 <div class="page-header managed-api-header">
-                    <div><span class="managed-api-eyebrow">系统管理 / 访问控制</span><h1>接口管理</h1><p class="page-desc">为指定账号开放微应用接口，并控制可读取的数据范围</p></div>
+                    <div><span class="managed-api-eyebrow">微应用 / 接口服务</span><h1>接口管理</h1><p class="page-desc">查看可用接口；管理员可为指定账号设置数据范围</p></div>
                 </div>
-                <div class="managed-api-overview" aria-label="接口管理概览">
-                    <div><span>已登记微应用</span><strong id="managed-app-count">—</strong></div>
-                    <div><span>授权记录</span><strong id="managed-grant-count">—</strong></div>
-                    <div><span>近期审计记录</span><strong id="managed-audit-count">—</strong></div>
-                </div>
-                <section class="admin-section managed-api-section">
+                <section class="admin-section managed-api-section" id="managed-api-admin-form" hidden>
                     <div class="admin-list-heading"><div><h2>新增或更新授权</h2><p>先选应用与接口，再设置授权用户、数据范围和有效期</p></div></div>
                     <p id="managed-api-endpoint" class="managed-api-endpoint"></p>
                     <form id="managed-api-grant-form" class="security-policy-grid managed-grant-grid">
@@ -393,8 +389,23 @@
                     <p class="security-policy-status" id="managed-api-status" role="status"></p>
                     <pre id="managed-api-preview" class="security-policy-status" aria-live="polite"></pre>
                 </section>
+                <section class="admin-section" id="managed-api-my-access" hidden>
+                    <div class="admin-list-heading"><div><h2>我的接口</h2><p>仅显示你拥有或已获授权的接口</p></div></div>
+                    <div class="table-container"><table class="data-table"><thead><tr><th>微应用</th><th>接口</th><th>访问路径</th><th>权限</th><th>到期时间</th></tr></thead><tbody id="managed-api-my-list"></tbody></table></div>
+                    <p id="managed-api-my-status" class="security-policy-status" role="status"></p>
+                </section>
+            </section>
+
+            <section class="page managed-api-page" id="page-admin-api-records">
+                <div class="page-header managed-api-header"><div><span class="managed-api-eyebrow">系统管理 / 接口访问</span><h1>接口授权与审计</h1><p class="page-desc">查看现有授权、到期时间和最近接口操作</p></div><button class="btn btn-sm" type="button" onclick="navigate('managed-apis')">新增或更新授权</button></div>
+                <div class="managed-api-overview" aria-label="接口授权概览">
+                    <div><span>已登记微应用</span><strong id="managed-app-count">—</strong></div>
+                    <div><span>授权记录</span><strong id="managed-grant-count">—</strong></div>
+                    <div><span>近期审计记录</span><strong id="managed-audit-count">—</strong></div>
+                </div>
                 <section class="admin-section">
                     <div class="admin-list-heading"><div><h2>现有授权</h2><p id="managed-grants-count" role="status">正在加载授权</p></div></div>
+                    <p id="managed-api-records-status" class="security-policy-status" role="status"></p>
                     <div class="table-container">
                         <table class="data-table"><thead><tr><th>用户</th><th>微应用 / 接口</th><th>数据范围</th><th>到期时间</th><th>操作</th></tr></thead><tbody id="managed-api-grants"></tbody></table>
                     </div>

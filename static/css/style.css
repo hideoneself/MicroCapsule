@@ -1136,6 +1136,7 @@ code {
 .managed-scope-hint { grid-column:1/-1; margin:0; color:var(--text-secondary); font-size:12px; }
 .managed-grant-grid .security-policy-actions { padding-top:6px; border-top:1px solid var(--border-color); }
 .managed-api-page .admin-section { margin-bottom:18px; }
+.managed-api-page #managed-api-admin-form[hidden],.managed-api-page #managed-api-my-access[hidden] { display:none; }
 .managed-api-page .table-container { overflow-x:auto; }
 .managed-api-page .data-table { min-width:700px; }
 .security-policy-grid :is(input,textarea,select) { width: 100%; padding: 9px 10px; border: 1px solid var(--border-color); border-radius: var(--radius); background: var(--navy-900); color: var(--text-primary); font: inherit; font-variant-numeric: tabular-nums; }
