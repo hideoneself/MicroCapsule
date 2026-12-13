@@ -787,7 +787,6 @@
                 break;
             case "admin-managed-apis":
                 loadManagedApis();
-                loadManagedUsers();
                 break;
             case "admin-reports":
                 loadReportGrants();
@@ -3308,24 +3307,53 @@ function formatTime(iso) {
     }
 
     let managedUserSearchVersion = 0;
+    let managedUserSearchTimer;
+    let managedUserActiveIndex = -1;
+
+    function closeManagedUserOptions() {
+        $('#managed-user-options').hidden = true;
+        $('#managed-user-search').setAttribute('aria-expanded', 'false');
+        managedUserActiveIndex = -1;
+    }
+
+    function selectManagedUser(user) {
+        $('#managed-api-user').value = String(user.id);
+        $('#managed-user-search').value = user.username + (user.display_name ? ' · ' + user.display_name : '');
+        ++managedUserSearchVersion;
+        closeManagedUserOptions();
+    }
 
     async function loadManagedUsers() {
         if (state.user?.role !== 'admin' || state.currentPage !== 'admin-managed-apis') return;
         const revision = ++managedUserSearchVersion;
         const isCurrent = currentView();
-        const select = $('#managed-api-user');
-        select.disabled = true;
+        const input = $('#managed-user-search');
         try {
-            const keyword = $('#managed-user-search').value.trim();
+            const keyword = input.value.trim();
             const data = await api('GET', '/admin/users?page_size=25&keyword=' + encodeURIComponent(keyword));
-            if (!isCurrent() || revision !== managedUserSearchVersion) return;
-            select.innerHTML = '<option value="">选择用户</option>' + data.items.map(user =>
-                '<option value="' + escapeHtml(user.id) + '">' + escapeHtml(user.username)
-                + (user.display_name ? ' · ' + escapeHtml(user.display_name) : '') + '</option>').join('');
+            if (!isCurrent() || revision !== managedUserSearchVersion || document.activeElement !== input) return;
+            const options = $('#managed-user-options');
+            options.replaceChildren();
+            (data.items || []).forEach(user => {
+                const option = document.createElement('button');
+                option.type = 'button';
+                option.setAttribute('role', 'option');
+                option.textContent = user.username + (user.display_name ? ' · ' + user.display_name : '');
+                option.addEventListener('mousedown', event => event.preventDefault());
+                option.addEventListener('click', () => selectManagedUser(user));
+                options.append(option);
+            });
+            if (!data.items?.length || data.total > 25) {
+                const hint = document.createElement('div');
+                hint.className = 'reports-user-empty';
+                hint.textContent = data.total > 25 ? '结果较多，请继续输入以缩小范围' : '没有匹配的用户';
+                options.append(hint);
+            }
+            managedUserActiveIndex = -1;
+            options.hidden = false;
+            input.setAttribute('aria-expanded', 'true');
         } catch (error) {
             if (isCurrent() && revision === managedUserSearchVersion) $('#managed-api-status').textContent = error.message;
-        } finally {
-            if (isCurrent() && revision === managedUserSearchVersion) select.disabled = false;
         }
     }
 
@@ -3338,7 +3366,12 @@ function formatTime(iso) {
         if (save.disabled || !endpoint) return;
         const scoped = endpoint.scope_mode === 'rows';
         const form = $('#managed-api-grant-form');
-        if (!form.reportValidity() || $('#managed-api-user').disabled) return;
+        if (!form.reportValidity()) return;
+        if (!$('#managed-api-user').value) {
+            $('#managed-api-status').textContent = '请从搜索结果中选择授权用户';
+            $('#managed-user-search').focus();
+            return;
+        }
         const value = key => form.elements.namedItem(key).value.trim();
         const lines = key => value(key).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
         const filters = [];
@@ -3710,7 +3743,32 @@ function formatTime(iso) {
     document.getElementById('admin-session-dialog').addEventListener('cancel', event => { event.preventDefault(); closeAdminSessionDialog(); });
     document.getElementById('managed-api-app').addEventListener('change', () => updateManagedApp());
     document.getElementById('managed-api-operation').addEventListener('change', updateManagedOperation);
-    $('#managed-user-search').addEventListener('change', loadManagedUsers);
+    $('#managed-user-search').addEventListener('input', () => {
+        ++managedUserSearchVersion;
+        $('#managed-api-user').value = '';
+        closeManagedUserOptions();
+        clearTimeout(managedUserSearchTimer);
+        managedUserSearchTimer = setTimeout(loadManagedUsers, 250);
+    });
+    $('#managed-user-search').addEventListener('focus', () => {
+        if (!$('#managed-api-user').value) loadManagedUsers();
+    });
+    $('#managed-user-search').addEventListener('keydown', event => {
+        const options = $('#managed-user-options');
+        const entries = [...options.querySelectorAll('[role="option"]')];
+        if (event.key === 'Escape') { closeManagedUserOptions(); return; }
+        if (options.hidden || !entries.length) return;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            managedUserActiveIndex = (managedUserActiveIndex + (event.key === 'ArrowDown' ? 1 : -1) + entries.length) % entries.length;
+            entries.forEach((option, index) => option.classList.toggle('active', index === managedUserActiveIndex));
+            entries[managedUserActiveIndex].scrollIntoView({block:'nearest'});
+        } else if (event.key === 'Enter' && managedUserActiveIndex >= 0) {
+            event.preventDefault();
+            entries[managedUserActiveIndex].click();
+        }
+    });
+    $('#managed-user-search').addEventListener('blur', () => setTimeout(closeManagedUserOptions, 150));
     $('#managed-api-grant-form').addEventListener('input', () => { $('#managed-api-preview').textContent = ''; });
     $('#btn-preview-managed-grant').addEventListener('click', event => saveManagedGrant(event, true));
     document.getElementById('managed-api-grant-form').addEventListener('submit', saveManagedGrant);

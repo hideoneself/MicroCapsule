@@ -368,8 +368,7 @@
                     <form id="managed-api-grant-form" class="security-policy-grid">
                         <label>微应用<select id="managed-api-app" name="app_id" required></select></label>
                         <label>接口<select id="managed-api-operation" name="operation" required></select></label>
-                        <label>搜索用户名<input id="managed-user-search" maxlength="64" placeholder="输入部分用户名"></label>
-                        <label>授权用户<select id="managed-api-user" name="user_id" required><option value="">选择用户</option></select></label>
+                        <div class="managed-user-picker"><label for="managed-user-search">授权用户</label><input id="managed-user-search" type="search" maxlength="64" placeholder="搜索并选择用户" autocomplete="off" role="combobox" aria-autocomplete="list" aria-controls="managed-user-options" aria-expanded="false" required><input id="managed-api-user" name="user_id" type="hidden"><div id="managed-user-options" class="reports-user-options" role="listbox" hidden></div></div>
                         <label data-managed-scope>数据表<input name="table" maxlength="64"></label>
                         <label>有效天数（留空为长期）<input name="valid_days" type="number" min="1" max="365"></label>
                         <label data-managed-scope>允许读取的字段（每行一个）<textarea name="columns" rows="4"></textarea></label>
