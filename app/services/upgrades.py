@@ -126,6 +126,15 @@ def apply_files(stage, root, backup):
 def backup_database(connection, destination):
     from sqlalchemy.engine import make_url
     url=make_url(connection)
+    if connection == "postgresql+psycopg:///microcapsule":
+        import subprocess
+        with Path(destination).open("xb") as output:
+            os.fchmod(output.fileno(), 0o600)
+            subprocess.run(["/usr/lib/postgresql/19/bin/pg_dump", "-Fc", "-w", "microcapsule"],
+                           stdout=output, check=True, timeout=300)
+        subprocess.run(["/usr/lib/postgresql/19/bin/pg_restore", "-f", "/dev/null", str(destination)],
+                       check=True, timeout=300)
+        return
     if url.get_backend_name()!='sqlite' or not url.database or url.database==':memory:':
         raise ValueError('Automatic database backup currently requires file-backed SQLite')
     dest=Path(destination)

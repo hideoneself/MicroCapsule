@@ -102,6 +102,25 @@ def _worker(action):
                 os.close(descriptor)
         finally:
             Path(temporary).unlink(missing_ok=True)
+    elif action in ("inspect", "backup") and _configuration().get(
+        "database", "connection", fallback=""
+    ) == "postgresql+psycopg:///microcapsule":
+        directory = "/usr/lib/postgresql/19/bin/"
+        query = ("SELECT version_num, pg_database_size(current_database()) "
+                 "FROM alembic_version WHERE current_setting('server_version_num')::int / 10000 = 19")
+        result = subprocess.check_output(
+            [directory + "psql", "-XAtw", "-d", "microcapsule", "-c", query],
+            text=True, timeout=10,
+        ).strip()
+        head, size = result.split("|")
+        if not head or int(size) > MAX_BACKUP:
+            raise ValueError("invalid PostgreSQL revision or size")
+        if action == "inspect":
+            print(json.dumps({"size": int(size), "head": head,
+                              "port": _configuration().getint("server", "port", fallback=8080)}))
+        else:
+            subprocess.run([directory + "pg_dump", "-Fc", "-w", "microcapsule"],
+                           check=True, timeout=165)
     elif action == "inspect":
         path = _database_path()
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:

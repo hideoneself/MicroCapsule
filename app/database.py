@@ -54,6 +54,12 @@ engine = create_engine(
 
 @event.listens_for(engine, "connect")
 def _set_sqlite_pragma(dbapi_connection, connection_record):
+    if engine.dialect.name == "postgresql":
+        if dbapi_connection.info.server_version // 10000 != 19:
+            raise RuntimeError("PostgreSQL 19 required")
+        with dbapi_connection.cursor() as cursor:
+            cursor.execute("SET TIME ZONE 'UTC'")
+        dbapi_connection.commit()
     if settings.database_connection.startswith("sqlite"):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")

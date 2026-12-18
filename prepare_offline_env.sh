@@ -35,7 +35,8 @@ DEBS="$STAGE/wheels/os-packages"
 mkdir -p "$DEBS/partial"
 sudo apt-get update
 sudo apt-get -y --download-only --no-install-recommends -o Dir::State::status=/dev/null \
-    -o "Dir::Cache::archives=$DEBS" install python3-venv bubblewrap ca-certificates apparmor zstd
+    -o "Dir::Cache::archives=$DEBS" install python3-venv bubblewrap ca-certificates apparmor zstd postgresql-19
+touch "$STAGE/wheels/postgresql-19"
 sudo chown -R "$(id -u):$(id -g)" "$DEBS"
 rmdir "$DEBS/partial"
 rm -f "$DEBS/lock"

@@ -1,5 +1,6 @@
 [database]
 ; 数据库连接字符串 - 支持平滑演进
+; PostgreSQL 19 (本机 peer，先完成数据迁移): postgresql+psycopg:///microcapsule
 ; SQLite:   sqlite:///./data/platform.db
 ; MySQL:    mysql+pymysql://user:pass@host:3306/platform
 ; Oracle:   oracle+oracledb://user:pass@host:1521/service

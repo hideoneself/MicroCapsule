@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 from threading import Lock, Thread
 
@@ -47,6 +48,17 @@ def backup_status():
 
 
 def create_verified_backup(directory, connection, day, retention_days):
+    if connection == "postgresql+psycopg:///microcapsule":
+        with tempfile.TemporaryDirectory(dir=directory) as temporary:
+            snapshot = Path(temporary) / "snapshot.dump"
+            backup_database(connection, snapshot)
+            os.replace(snapshot, directory / f"platform-{day}.dump")
+        cutoff = day - datetime.timedelta(days=retention_days - 1)
+        for entry in directory.glob("platform-*.dump"):
+            match = re.fullmatch(r"platform-(\d{4}-\d{2}-\d{2})\.dump", entry.name)
+            if match and match[1] < cutoff.isoformat() and not entry.is_symlink():
+                entry.unlink()
+        return
     archive = directory / f"platform-{day}.sqlite3"
     with tempfile.TemporaryDirectory(prefix=".backup-", dir=directory) as temporary:
         snapshot = Path(temporary) / "snapshot.sqlite3"
@@ -73,8 +85,8 @@ def _execute(day, connection, retention_days):
         directory = _directory()
         create_verified_backup(directory, connection, day, retention_days)
         result = "verified"
-    except (OSError, ValueError, RuntimeError, sqlite3.Error):
-        logger.warning("Scheduled SQLite snapshot failed code=backup_failed")
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, sqlite3.Error):
+        logger.warning("Scheduled database snapshot failed code=backup_failed")
     finally:
         if directory:
             try:
@@ -83,7 +95,7 @@ def _execute(day, connection, retention_days):
                     name = output.name
                 os.replace(name, directory / "last-result.json")
             except OSError:
-                logger.warning("Scheduled SQLite snapshot status write failed")
+                logger.warning("Scheduled database snapshot status write failed")
 
 
 def poll_backup():

@@ -246,7 +246,16 @@ install_system_packages() {
 }
 
 # Package and wheel inputs are authenticated before apt or pip is invoked.
-if ! "$SYSTEM_PYTHON" -I -c 'import ensurepip' >/dev/null 2>&1 ||
+PG19=0
+if [ -f "$PAYLOAD/wheels/postgresql-19" ]; then
+    PG19=1
+    [ ! -e "$INSTALL_DIR" ] && [ ! -L "$INSTALL_DIR" ] ||
+        fail 'PostgreSQL bundle requires a fresh installation.'
+    [ ! -d /etc/postgresql/19/main ] && [ ! -d /var/lib/postgresql/19/main ] ||
+        fail 'Existing PostgreSQL cluster detected.'
+    export DEBIAN_FRONTEND=noninteractive
+fi
+if [ "$PG19" = 1 ] || ! "$SYSTEM_PYTHON" -I -c 'import ensurepip' >/dev/null 2>&1 ||
    ! command -v bwrap >/dev/null || ! command -v apparmor_parser >/dev/null; then
     install_system_packages python3-venv bubblewrap apparmor
 fi
@@ -514,6 +523,22 @@ else:
         raise ValueError("Invalid shared configuration")
 PYCONFIG
 
+if [ "$PG19" = 1 ]; then
+    [ -f /etc/postgresql/19/main/postgresql.conf ] || pg_createcluster 19 main
+    systemctl enable --now postgresql.service
+    systemctl start postgresql@19-main.service
+    pg_bin=/usr/lib/postgresql/19/bin
+    pg_admin() { runuser -u postgres -- "$pg_bin/$1" -h /var/run/postgresql -p 5432 "${@:2}"; }
+    [ "$(pg_admin psql -XAtw -d postgres -c "SELECT current_setting('server_version_num')::int / 10000")" = 19 ] ||
+        fail 'PostgreSQL 19 must be the local default cluster.'
+    pg_admin createuser --no-superuser --no-createdb --no-createrole micro
+    pg_admin createdb --owner=micro microcapsule
+    runuser -u micro -- "$pg_bin/psql" -Xw -d microcapsule -c 'SELECT current_user'
+    runuser -u micro -- sed -i 's|^connection = sqlite:///\./data/platform\.db$|connection = postgresql+psycopg:///microcapsule|' "$CONFIG_FILE"
+    grep -Fxq 'connection = postgresql+psycopg:///microcapsule' "$CONFIG_FILE" ||
+        fail 'PostgreSQL configuration failed'
+fi
+
 CREATED_STORE="$UPDATER_HOME"
 install -d -o root -g root -m 0755 "$UPDATER_HOME/app/services" "$UPDATER_HOME/tools"
 for module in "${UPDATER_MODULES[@]}"; do
@@ -555,6 +580,11 @@ from sqlalchemy.engine import make_url
 config = configparser.ConfigParser()
 config.read(os.environ["MICROCAPSULE_CONFIG_FILE"], encoding="utf-8")
 url = make_url(config.get("database", "connection", fallback="sqlite:///./data/platform.db"))
+if str(url) == "postgresql+psycopg:///microcapsule":
+    import subprocess
+    subprocess.run(["/usr/lib/postgresql/19/bin/pg_dump", "-Fc", "-w", "microcapsule"],
+                   check=True, timeout=300)
+    sys.exit(0)
 if url.drivername != "sqlite" or not url.database or url.database == ":memory:" or url.query:
     raise ValueError("Native managed install requires local file-backed SQLite")
 database = Path(url.database).resolve()
@@ -576,7 +606,7 @@ PYBACKUP
 )
 if [ -s "$CANDIDATE_BACKUP" ]; then
     BACKUP_DATABASE="$CANDIDATE_BACKUP"
-    log "Verified SQLite backup: $BACKUP_DATABASE"
+    log "Database backup: $BACKUP_DATABASE"
 else
     rm -f "$CANDIDATE_BACKUP"
 fi

@@ -1,3 +1,5 @@
+> PostgreSQL 19 新装版请优先阅读[安装、验收和备份说明](docs/postgresql19.md)。以下 SQLite 配置仅适用于原版。
+
 # 微舱（MicroCapsule）平台二次开发与部署指南
 
 >
