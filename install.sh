@@ -210,7 +210,7 @@ install_system_packages() {
     local apt_options=(
         -o Dir::Etc::sourcelist=/dev/null
         -o Dir::Etc::sourceparts=-
-        --no-remove --no-download --no-install-recommends
+        --no-remove --no-install-recommends
     )
     local deb package arch query installed state
     shopt -s nullglob
