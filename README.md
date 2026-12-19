@@ -1,8 +1,8 @@
 # 微舱（MicroCapsule）离线微应用托管平台
 
-[下载 PostgreSQL 19 离线安装修订版](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.3-pg19-r1) · [安装与验收说明](docs/postgresql19.md) · [原版 v1.8.3](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.3)
+[下载 1.8.4 PostgreSQL 19 完整离线安装包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.4-pg19) · [安装与验收说明](docs/postgresql19.md) · [1.8.4 代码升级包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.4)
 
-当前源码版本为 1.8.4。已有平台可使用对应的签名代码升级包；全新离线安装仍使用上面的 PostgreSQL 19 安装包，然后升级代码。
+当前源码版本为 1.8.4。已有平台可使用对应的签名代码升级包；全新离线安装可直接使用上面的 PostgreSQL 19 完整安装包。
 
 适用于全新 Ubuntu Server 24.04 amd64。请下载 Release 附件，源码压缩包不含系统依赖。已有 SQLite 实例请勿直接覆盖安装。
 
