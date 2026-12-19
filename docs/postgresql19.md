@@ -1,4 +1,4 @@
-# 微舱 1.8.3 · PostgreSQL 19 离线安装
+# 微舱 1.8.3 · PostgreSQL 19 离线安装修订版
 
 适用于全新 Ubuntu Server 24.04 amd64、systemd、Python 3.12 和 OpenSSL 3。安装前创建虚拟机快照，保持 AppArmor 启用。安装器创建 19/main 集群、micro 普通数据库角色及 microcapsule 数据库，通过本机 Unix socket 和 peer 认证连接。默认端口 5432。
 
@@ -6,13 +6,13 @@
 
 ## 下载与校验
 
-从 [GitHub Release](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.3-pg19) 下载 tar.gz、同名 .sha256、.sig 和 prod-1.pub，放入同一目录。请通过可信渠道核对 prod-1.pub 的 SHA256 为
+从 [GitHub Release](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.3-pg19-r1) 下载 tar.gz、同名 .sha256、.sig 和 prod-1.pub，放入同一目录。请通过可信渠道核对 prod-1.pub 的 SHA256 为
 `fc2142e7295d4bc1e2855067328d3a70549e1b7672e373748d32e4188e1a014d`。
 
 在该目录执行下列命令。任何校验失败时停止安装。
 
 ```bash
-name=MicroCapsule-1.8.3-PG19-Ubuntu24.04-amd64-20261218
+name=MicroCapsule-1.8.3-PG19-Ubuntu24.04-amd64-20261219-r1
 sha256sum prod-1.pub
 sha256sum -c "$name.tar.gz.sha256"
 (printf '302a300506032b6570032100' | python3 -c 'import sys;sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))'; base64 -d prod-1.pub) > prod-1.der
@@ -47,4 +47,4 @@ sudo -u micro pg_dump -Fc microcapsule > "$dump" && pg_restore -f /dev/null "$du
 
 ## 已验证范围
 
-已完成无网络环境中的系统依赖模拟解析、Python 安装、独立 PostgreSQL 19 初始化和迁移版本登记。全新断网虚拟机端到端安装及重启验收尚未完成。
+已在全新 Ubuntu 24.04 amd64 虚拟机上完成断网安装和重启验收；PostgreSQL 19、迁移版本 018、平台健康接口与网页访问均正常。
