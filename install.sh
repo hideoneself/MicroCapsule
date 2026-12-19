@@ -210,9 +210,9 @@ install_system_packages() {
     local apt_options=(
         -o Dir::Etc::sourcelist=/dev/null
         -o Dir::Etc::sourceparts=-
-        --no-remove --no-install-recommends
+        --no-remove --no-download --no-install-recommends
     )
-    local deb package arch query installed state bundled
+    local deb package arch query installed state
     shopt -s nullglob
     debs=("$PAYLOAD/wheels/os-packages/"*.deb)
     shopt -u nullglob
@@ -221,12 +221,14 @@ install_system_packages() {
         for deb in "${debs[@]}"; do
             package=$(dpkg-deb -f "$deb" Package)
             arch=$(dpkg-deb -f "$deb" Architecture)
-            bundled=$(dpkg-deb -f "$deb" Version)
             query="$package"
             if [ "$arch" != all ]; then query="$package:$arch"; fi
             if installed=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$query" 2>/dev/null); then
                 state=${installed%% *}
-                if [ "$state" = installed ] && dpkg --compare-versions "${installed#* }" ge "$bundled"; then
+                # An offline fresh install only needs absent packages. Upgrading every
+                # installed base package to the bundle's version can remove Ubuntu
+                # server components when exact-version systemd dependencies differ.
+                if [ "$state" = installed ]; then
                     continue
                 fi
             fi
