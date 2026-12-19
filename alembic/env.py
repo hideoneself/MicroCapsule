@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app.database import Base
 from app.models import User, MicroApp, AppLog, ScheduledTask, AppUploadRecord, PlatformUpgrade  # noqa: F401
+from app.models.platform_log import PlatformLog  # noqa: F401
 from app.config import settings
 
 config = context.config

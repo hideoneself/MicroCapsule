@@ -161,6 +161,7 @@ SCHEMA = {
     'performance_samples': 'sampled_at cpu_percent memory_percent',
     'health_acknowledgements': 'alert_id user_id acknowledged_at',
     'app_logs': 'id app_id log_type message created_at',
+    'platform_logs': 'id kind level logger_name message created_at source_file source_line',
     'app_upload_records': 'id app_id version file_name file_size uploaded_by status scan_findings created_at',
     'platform_upgrades': (
         'id version file_name file_size description uploaded_by status task_id phase safe_message '
@@ -180,7 +181,7 @@ SCHEMA = {
     'ip_login_windows': 'client_ip window_started_at attempt_count last_attempt_at',
 }
 SQLITE_USER_VERSION = 0
-ALEMBIC_HEADS = ('018',)
+ALEMBIC_HEADS = ('019',)
 ALEMBIC_OPTIONAL = True
 
 

@@ -8,3 +8,4 @@ from app.models.managed_api import ManagedApiGrant
 from app.models.operations_history import ScheduledRun, PerformanceSample, HealthAcknowledgement
 
 from app.models.report import ReportGrant, ReportFile
+from app.models.platform_log import PlatformLog

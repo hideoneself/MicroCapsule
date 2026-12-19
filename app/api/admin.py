@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db, utcnow
 from app.config import persist_backup_settings, persist_login_access_rules, persist_registration_setting, persist_security_policy, security_policy_values, settings
 from app.services.log_presentation import admin_audit_line, admin_audit_record, admin_audit_text, public_log_text
+from app.services.database_logs import log_summary, recent_log_lines
 from app.services.system_cpu import system_cpu
 from app.services.performance_history import performance_history, system_memory_stats
 from app.services.scheduled_backup import backup_status
@@ -666,9 +667,9 @@ def get_platform_logs(
 ):
     """获取平台运行日志（仅管理员）"""
     lines = max(1, min(lines, 5000))
-    from app.log_utils import today_str, dated_log_summary
-    platform_log_key = f"platform.{today_str()}.log"
-    platform_summary = dated_log_summary(settings.logs_dir, 'platform', lines, include_history)
+    from app.log_utils import today_str
+    platform_log_key = "platform.database.log"
+    platform_summary = log_summary(db, 'platform', lines, include_history)
     platform_summary['content'] = public_log_text(platform_summary['content'])
 
     # Also include recent per-app log file entries
@@ -787,8 +788,7 @@ def get_system_stats(
     except Exception:
         uptime_str = "N/A"
 
-    from app.log_utils import tail_dated_logs
-    recent_audit = [admin_audit_record(line) for line in reversed(tail_dated_logs(settings.logs_dir, "audit", 500))]
+    recent_audit = [admin_audit_record(line) for line in recent_log_lines(db, "audit", 500)]
     # Repeated proxied asset requests are noise in the overview. Keep the latest
     # visit for each account and app; leave lifecycle and login events intact.
     seen_visits = set()
@@ -988,24 +988,11 @@ def get_audit_logs(
     """获取审计日志（仅管理员）"""
     lines = max(1, min(lines, 5000))
     from app.log_utils import today_str
-    audit_key = f"audit.{today_str()}.log"
-    from app.log_utils import dated_log_summary
-    result = dated_log_summary(settings.logs_dir, 'audit', lines, include_history)
+    result = log_summary(db, 'audit', lines, include_history)
     result['content'] = admin_audit_text(result['content'])
-
-    # 列出所有历史审计日志文件
-    import glob
-    history = []
-    from app.log_utils import dated_log_files
-    for basename, fp in reversed(dated_log_files(settings.logs_dir, "audit", include_history)):
-        try:
-            size_kb = round(os.path.getsize(fp) / 1024, 1)
-        except OSError:
-            size_kb = 0
-        history.append({"file": basename, "size_kb": size_kb})
-    result["history"] = history
+    result["history"] = []
     result["date"] = today_str()
-    result["file"] = audit_key
+    result["file"] = "PostgreSQL"
 
     return result
 

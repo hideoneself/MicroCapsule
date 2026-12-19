@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse, Response, JSONResponse
 from contextlib import asynccontextmanager
 from app.log_utils import DailyRotatingFileHandler
 from app.log_utils import get_audit_logger
+from app.services.database_logs import install_database_handlers
 from app.services.app_presentation import public_runtime_error
 from app.services.app_audit import audit_app
 from app.services.release_metadata import load_release_metadata
@@ -110,14 +111,14 @@ async def lifespan(app: FastAPI):
         return
     if os.environ.get('MICROCAPSULE_SCHEMA_PREPARED') == '1':
         _setup_logging()
-    logger.info("=== 微舱（MicroCapsule）平台启动中 ===")
-    logger.info("持久化配置已就绪")
-
     get_audit_logger(
         settings.logs_dir,
         max_bytes=settings.log_max_bytes,
         backup_days=settings.log_backup_days,
     )
+    install_database_handlers()
+    logger.info("=== 微舱（MicroCapsule）平台启动中 ===")
+    logger.info("持久化配置已就绪")
     logger.info("按日审计日志已就绪")
 
     logger.info("数据库初始化完成")

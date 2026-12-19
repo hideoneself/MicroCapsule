@@ -1977,7 +1977,7 @@
                 var res = await api("GET", "/admin/audit-logs?lines=500&include_history=" + !!document.getElementById("platform-log-history")?.checked);
                 if (!isCurrent()) return;
                 if (output) output.innerHTML = "<code>" + escapeHtml(res.content || "暂无审计日志") + "</code>";
-                if (info) info.textContent = "审计日志: 共 " + (res.total_lines || 0) + " 行 | 文件: " + (res.file || "audit.*.log");
+                if (info) info.textContent = "审计日志: 共 " + (res.total_lines || 0) + " 条 | 存储: " + (res.file || "PostgreSQL");
                 _logDataCache = res;
             } catch (err) {
                 if (!isCurrent()) return;
@@ -1997,7 +1997,7 @@
            var info = document.getElementById("log-file-info");
            if (select) {
                 var defaultKey = res.platform_log_file || ('platform.' + res.date + '.log');
-                select.innerHTML = '<option value="' + defaultKey + '">平台日志 (' + (historyToggle && historyToggle.checked ? "含历史" : defaultKey) + ')</option>';
+                select.innerHTML = '<option value="' + defaultKey + '">平台日志（数据库' + (historyToggle && historyToggle.checked ? "，含历史" : "") + '）</option>';
                 if (res.app_logs) {
                     res.app_logs.forEach(function(lf) {
                         var opt = document.createElement("option");
@@ -2014,7 +2014,7 @@
             displayLogContent(res, defaultKey);
             if (info) {
                 var pl = res.platform_log || {};
-                info.textContent = "运行日志: 共 " + (pl.total_lines || 0) + " 行" + (pl.shown_lines ? " (显示 " + pl.shown_lines + " 行)" : "");
+                info.textContent = "运行日志: 共 " + (pl.total_lines || 0) + " 条" + (pl.shown_lines ? " (显示 " + pl.shown_lines + " 条)" : "");
             }
         } catch (err) {
             if (!isCurrent()) return;
@@ -2031,7 +2031,7 @@
             var pl = logData.platform_log;
             output.innerHTML = "<code>" + escapeHtml(pl.content || "无日志内容") + "</code>" +
                 '<div style="margin-top:8px;font-size:11px;color:var(--text-muted);">共 ' +
-                (pl.total_lines || 0) + " 行，显示最后 " + (pl.shown_lines || 0) + " 行</div>";
+                (pl.total_lines || 0) + " 条，显示最后 " + (pl.shown_lines || 0) + " 条</div>";
         } else if (logData.app_logs) {
             var found = null;
             logData.app_logs.forEach(function(lf) {

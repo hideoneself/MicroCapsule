@@ -504,18 +504,19 @@ curl -X POST http://localhost:8080/api/auth/login \
 
 ### 8.1 日志分类
 
-| 日志类型 | 文件名格式 | 内容 |
-|----------|-----------|------|
-| 平台日志 | `platform.YYYY-MM-DD.log` | 平台运行状态 |
-| 审计日志 | `audit.YYYY-MM-DD.log` | 用户登录、应用操作审计 |
-| 应用日志 | `{app_id}.YYYY-MM-DD.log` | 微应用 stdout/stderr |
-| 数据库日志 | `app_logs` 表 | 微应用日志（批量写入） |
+| 日志类型 | 数据库表 | 文件恢复副本 | 内容 |
+|----------|-----------|---------------|------|
+| 平台日志 | `platform_logs`（`kind=platform`） | `platform.YYYY-MM-DD.log` | 平台运行状态 |
+| 审计日志 | `platform_logs`（`kind=audit`） | `audit.YYYY-MM-DD.log` | 用户登录、应用操作审计 |
+| 应用日志 | `app_logs` | `{app_id}.YYYY-MM-DD.log` | 微应用 stdout/stderr |
 
 ### 8.2 日志轮转
 
 - 按天分文件：`{name}.YYYY-MM-DD.log`
 - 保留期限：15 天
 - 跨天自动切换：`DailyRotatingFileHandler` 每次 emit 时检测日期
+- 管理页面从数据库读取平台与审计日志。升级前的文件日志可先复制到独立目录，再以服务账号运行 `python tools/import_platform_logs.py --directory <快照目录>` 导入；重复运行不会重复入库。
+- 数据库暂时不可用时，文件日志保留恢复副本；恢复数据库后可从该副本导入。数据库历史记录按保留期分批清理。
 
 ### 8.3 审计日志
 

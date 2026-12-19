@@ -129,6 +129,7 @@ def init_db():
     import app.models.task   # noqa: F401
     import app.models.upgrade # noqa: F401
     import app.models.auth_session  # noqa: F401
+    import app.models.platform_log  # noqa: F401
     Base.metadata.create_all(bind=engine)
 
     # 自动补加新增列（仅 SQLite；MySQL/Oracle 请用 Alembic）
