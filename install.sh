@@ -12,6 +12,7 @@ PACKAGE="${SCRIPT_DIR}/../platform_dist.tar.gz"
 UPDATER_HOME=/usr/local/lib/microcapsule-updater
 UPDATER_VAR=/var/lib/microcapsule-updater
 TRUST_DIR=/etc/microcapsule/release-trust
+DB_ADMIN_CREDENTIALS=/etc/microcapsule/db-admin-credentials
 UNIT_DIR=/etc/systemd/system
 UNITS=(microcapsule-updater.service microcapsule-updater.path microcapsule-updater.timer)
 UPDATER_MODULES=(operations upgrades release_signing release_trust update_jobs update_engine)
@@ -20,12 +21,13 @@ PROFILE_SOURCE="$SCRIPT_DIR/deploy/apparmor/microcapsule"
 log() { printf '[INFO] %s\n' "$*"; }
 fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
 usage() {
-    fail 'Usage: install.sh [--check-package archive | --package archive] --trust-key-id KEY_ID --trust-key /path/to/out-of-band.pub'
+    fail 'Usage: install.sh [--check-package archive | --package archive] --trust-key-id KEY_ID --trust-key /path/to/out-of-band.pub [--db-admin-client CLIENT_IP]'
 }
 
 CHECK_ONLY=0
 KEY_ID=""
 TRUST_KEY=""
+DB_ADMIN_CLIENT=""
 while [ "$#" -gt 0 ]; do
     [ "$#" -ge 2 ] || usage
     case "$1" in
@@ -33,6 +35,7 @@ while [ "$#" -gt 0 ]; do
         --package) PACKAGE="$2" ;;
         --trust-key-id) KEY_ID="$2" ;;
         --trust-key) TRUST_KEY="$2" ;;
+        --db-admin-client) DB_ADMIN_CLIENT="$2" ;;
         *) usage ;;
     esac
     shift 2
@@ -251,6 +254,21 @@ install_system_packages() {
 PG19=0
 if [ -f "$PAYLOAD/wheels/postgresql-19" ]; then
     PG19=1
+    if [ "$CHECK_ONLY" = 0 ]; then
+        [ -n "$DB_ADMIN_CLIENT" ] || fail 'Specify the remote database management client with --db-admin-client CLIENT_IP.'
+        DB_ADMIN_CLIENT=$("$SYSTEM_PYTHON" -I - "$DB_ADMIN_CLIENT" <<'PYIP'
+import ipaddress
+import sys
+try:
+    address = ipaddress.ip_address(sys.argv[1])
+except ValueError as exc:
+    raise SystemExit(f'Invalid database admin client IP: {exc}')
+if address.is_multicast or address.is_unspecified:
+    raise SystemExit('Database admin client must be a unicast IP address')
+print(address)
+PYIP
+        ) || fail 'Invalid --db-admin-client IP address.'
+    fi
     [ ! -e "$INSTALL_DIR" ] && [ ! -L "$INSTALL_DIR" ] ||
         fail 'PostgreSQL bundle requires a fresh installation.'
     [ ! -d /etc/postgresql/19/main ] && [ ! -d /var/lib/postgresql/19/main ] ||
@@ -539,6 +557,21 @@ if [ "$PG19" = 1 ]; then
     runuser -u micro -- sed -i 's|^connection = sqlite:///\./data/platform\.db$|connection = postgresql+psycopg:///microcapsule|' "$CONFIG_FILE"
     grep -Fxq 'connection = postgresql+psycopg:///microcapsule' "$CONFIG_FILE" ||
         fail 'PostgreSQL configuration failed'
+    [ "$(pg_admin psql -XAtw -d postgres -c 'SHOW ssl')" = on ] ||
+        fail 'PostgreSQL SSL is required for remote database management.'
+    DB_ADMIN_PASSWORD=$("$SYSTEM_PYTHON" -I -c 'import secrets; print(secrets.token_urlsafe(36))')
+    printf "CREATE ROLE microcapsule_db_admin LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '%s';\nGRANT micro TO microcapsule_db_admin;\n" "$DB_ADMIN_PASSWORD" |
+        pg_admin psql -Xw -v ON_ERROR_STOP=1 -d postgres >/dev/null
+    install -d -o root -g root -m 0700 /etc/microcapsule
+    (umask 077; printf 'Host: server IP\nPort: 5432\nDatabase: microcapsule\nUsername: microcapsule_db_admin\nPassword: %s\nAllowed client IP: %s\nSSL mode: require\n' "$DB_ADMIN_PASSWORD" "$DB_ADMIN_CLIENT" > "$DB_ADMIN_CREDENTIALS")
+    chmod 0600 "$DB_ADMIN_CREDENTIALS"
+    unset DB_ADMIN_PASSWORD
+    if [[ "$DB_ADMIN_CLIENT" == *:* ]]; then DB_ADMIN_CIDR="$DB_ADMIN_CLIENT/128"; else DB_ADMIN_CIDR="$DB_ADMIN_CLIENT/32"; fi
+    printf 'hostssl microcapsule microcapsule_db_admin %s scram-sha-256\n' "$DB_ADMIN_CIDR" >> /etc/postgresql/19/main/pg_hba.conf
+    pg_conftool 19 main set listen_addresses '*'
+    systemctl restart postgresql@19-main.service
+    pg_admin psql -XAtw -d postgres -c 'SELECT 1' >/dev/null || fail 'PostgreSQL failed to restart after remote access configuration.'
+    log "Database management credentials saved to $DB_ADMIN_CREDENTIALS"
 fi
 
 CREATED_STORE="$UPDATER_HOME"

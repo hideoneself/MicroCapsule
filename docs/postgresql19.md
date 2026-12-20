@@ -6,13 +6,13 @@
 
 ## 下载与校验
 
-从 [GitHub Release](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.4-pg19) 下载 tar.gz、同名 .sha256、.sig 和 prod-1.pub，放入同一目录。请通过可信渠道核对 prod-1.pub 的 SHA256 为
+从 [GitHub Release](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.4-pg19-r1) 下载 tar.gz、同名 .sha256、.sig 和 prod-1.pub，放入同一目录。请通过可信渠道核对 prod-1.pub 的 SHA256 为
 `fc2142e7295d4bc1e2855067328d3a70549e1b7672e373748d32e4188e1a014d`。
 
 在该目录执行下列命令。任何校验失败时停止安装。
 
 ```bash
-name=MicroCapsule-1.8.4-PG19-Ubuntu24.04-amd64-20261219
+name=MicroCapsule-1.8.4-PG19-Ubuntu24.04-amd64-20261219-r1
 sha256sum prod-1.pub
 sha256sum -c "$name.tar.gz.sha256"
 (printf '302a300506032b6570032100' | python3 -c 'import sys;sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))'; base64 -d prod-1.pub) > prod-1.der
@@ -21,7 +21,7 @@ tar -xzf "$name.tar.gz"
 cd "$name"
 sha256sum -c SHA256SUMS
 bash backend/install.sh --check-package platform_dist.tar.gz --trust-key-id prod-1 --trust-key ../prod-1.pub
-sudo bash backend/install.sh --trust-key-id prod-1 --trust-key ../prod-1.pub
+sudo bash backend/install.sh --trust-key-id prod-1 --trust-key ../prod-1.pub --db-admin-client 10.10.10.12
 ```
 
 ## 验收
@@ -34,6 +34,8 @@ sudo cat /opt/microcapsule/data/initial-admin-password.txt
 ```
 
 确认两个服务 active，数据库主版本 19，迁移版本 019，健康接口 database 为 ok。访问 http://服务器IP:8080，使用 admin 登录并修改初始密码。测试上传、访问、停止和重启应用，再重启虚拟机复查。Python 微应用需自行携带匹配的 wheel。本包未配置 Podman。
+
+将安装命令中的 `10.10.10.12` 换成实际使用 Navicat 的电脑 IP。安装器会创建数据库专用账号 `microcapsule_db_admin`，生成随机密码，并只允许指定 IP 通过 PostgreSQL SSL 连接 `microcapsule` 数据库。安装后用 `sudo cat /etc/microcapsule/db-admin-credentials` 查看连接信息；该文件仅 root 可读。Navicat 填写服务器 IP、端口 `5432`、数据库 `microcapsule`、该账号及密码，SSL 模式设为 `require`。此账号拥有平台数据库角色 `micro` 的权限，不是 PostgreSQL 超级用户。若服务器有额外防火墙，还需只向指定客户端开放 TCP 5432。
 
 ## 备份
 
