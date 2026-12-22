@@ -12,23 +12,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from offline_setup_config import read_setup_file, validate_setup_config
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from offline_setup import State, ThreadingHTTPServer, make_handler
+from offline_setup import State, ThreadingHTTPServer, choose_platform_port, make_handler
 
 
 def valid_config():
     return {
         "admin_username": "platform_admin", "admin_password": "long-admin-password-123",
         "platform_port": 8080, "db_remote_enabled": True,
-        "db_client_ip": "10.10.10.12", "db_username": "db_manager",
+        "db_client_ip": "10.10.10.0/24", "db_username": "db_manager",
         "db_password": "long-database-password-123",
     }
 
 
 def test_setup_validation_rejects_unsafe_values():
-    assert validate_setup_config(valid_config())["db_client_ip"] == "10.10.10.12"
+    assert validate_setup_config(valid_config())["db_client_ip"] == "10.10.10.0/24"
+    single = valid_config()
+    single["db_client_ip"] = "10.10.10.12"
+    assert validate_setup_config(single)["db_client_ip"] == "10.10.10.12/32"
     for field, value in (
         ("platform_port", 8081), ("platform_port", True),
-        ("db_client_ip", "10.10.10.0/24"),
+        ("db_client_ip", "0.0.0.0/0"), ("db_client_ip", "10.0.0.0/8"),
+        ("db_client_ip", "not-an-address"),
         ("admin_password", "short"), ("db_username", "postgres"),
         ("db_password", "weak"),
     ):
@@ -55,7 +59,7 @@ def test_setup_file_requires_root_only_mode(tmp_path):
 
 
 def test_wizard_rejects_missing_token_and_does_not_echo_secrets(tmp_path):
-    state = State("one-time-secret", tmp_path, tmp_path / "pub")
+    state = State("one-time-secret", tmp_path, tmp_path / "pub", suggested_port=34567)
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
@@ -64,6 +68,9 @@ def test_wizard_rejects_missing_token_and_does_not_echo_secrets(tmp_path):
         with urlopen(url + "/") as response:
             page = response.read().decode()
         assert "long-admin-password-123" not in page
+        assert 'id="platform_port" type="number" value="34567"' in page
+        assert 'id="admin_username" value=' not in page
+        assert 'id="db_username" value=' not in page
         request = Request(url + "/api/install", data=json.dumps(valid_config()).encode(),
                           headers={"Content-Type": "application/json"}, method="POST")
         try:
@@ -95,7 +102,7 @@ while [ "$#" -gt 0 ]; do
 done
 exit 1
 ''')
-    state = State("token", tmp_path, tmp_path / "pub")
+    state = State("token", tmp_path, tmp_path / "pub", suggested_port=34567)
     assert state.start(valid_config())
     assert not state.start(valid_config())
     deadline = time.monotonic() + 5
@@ -105,3 +112,8 @@ exit 1
     assert snapshot["phase"] == "succeeded"
     assert "install-complete" in snapshot["lines"]
     assert valid_config()["admin_password"] not in repr(snapshot)
+
+
+def test_random_default_port_is_high_and_available():
+    for _ in range(4):
+        assert 20000 <= choose_platform_port() < 60000

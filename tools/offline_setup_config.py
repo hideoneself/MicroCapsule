@@ -41,12 +41,13 @@ def validate_setup_config(value: object) -> dict:
         raise ValueError("数据库客户端 IP 无效")
     if remote:
         try:
-            address = ipaddress.ip_address(client)
+            network = ipaddress.ip_network(client, strict=False)
         except ValueError as exc:
-            raise ValueError("请输入单个数据库客户端 IP") from exc
-        if address.is_multicast or address.is_unspecified:
-            raise ValueError("数据库客户端须为单播 IP")
-        client = str(address)
+            raise ValueError("请输入数据库客户端 IP 或 CIDR 网段") from exc
+        if (network.network_address.is_multicast or network.network_address.is_unspecified
+                or network.prefixlen < (16 if network.version == 4 else 64)):
+            raise ValueError("数据库访问范围过宽；IPv4 最宽 /16，IPv6 最宽 /64")
+        client = str(network)
     elif client:
         raise ValueError("关闭远程访问时，数据库客户端 IP 应留空")
     if (not isinstance(db_username, str) or not USERNAME.fullmatch(db_username)

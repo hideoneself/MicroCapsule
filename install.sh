@@ -21,7 +21,7 @@ PROFILE_SOURCE="$SCRIPT_DIR/deploy/apparmor/microcapsule"
 log() { printf '[INFO] %s\n' "$*"; }
 fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
 usage() {
-    fail 'Usage: install.sh [--check-package archive | --package archive] --trust-key-id KEY_ID --trust-key /path/to/out-of-band.pub [--db-admin-client CLIENT_IP] [--setup-config ROOT_ONLY_JSON]'
+    fail 'Usage: install.sh [--check-package archive | --package archive] --trust-key-id KEY_ID --trust-key /path/to/out-of-band.pub [--db-admin-client CLIENT_IP_OR_CIDR] [--setup-config ROOT_ONLY_JSON]'
 }
 
 CHECK_ONLY=0
@@ -281,12 +281,13 @@ if [ -f "$PAYLOAD/wheels/postgresql-19" ]; then
 import ipaddress
 import sys
 try:
-    address = ipaddress.ip_address(sys.argv[1])
+    network = ipaddress.ip_network(sys.argv[1], strict=False)
 except ValueError as exc:
-    raise SystemExit(f'Invalid database admin client IP: {exc}')
-if address.is_multicast or address.is_unspecified:
-    raise SystemExit('Database admin client must be a unicast IP address')
-print(address)
+    raise SystemExit(f'Invalid database admin client IP or CIDR: {exc}')
+if (network.network_address.is_multicast or network.network_address.is_unspecified
+        or network.prefixlen < (16 if network.version == 4 else 64)):
+    raise SystemExit('Database client range is too broad (IPv4 /16, IPv6 /64 minimum)')
+print(network)
 PYIP
         ) || fail 'Invalid --db-admin-client IP address.'
     fi
@@ -611,11 +612,11 @@ if [ "$PG19" = 1 ]; then
         pg_admin psql -Xw -v ON_ERROR_STOP=1 -d postgres >/dev/null
     unset DB_ADMIN_PASSWORD_SQL
     install -d -o root -g root -m 0700 /etc/microcapsule
-    (umask 077; printf 'Host: server IP\nPort: 5432\nDatabase: microcapsule\nUsername: %s\nPassword: %s\nRemote access: %s\nAllowed client IP: %s\nSSL mode: require\n' "$DB_ADMIN_USERNAME" "$DB_ADMIN_PASSWORD" "$DB_REMOTE" "$DB_ADMIN_CLIENT" > "$DB_ADMIN_CREDENTIALS")
+    (umask 077; printf 'Host: server IP\nPort: 5432\nDatabase: microcapsule\nUsername: %s\nPassword: %s\nRemote access: %s\nAllowed client range: %s\nSSL mode: require\n' "$DB_ADMIN_USERNAME" "$DB_ADMIN_PASSWORD" "$DB_REMOTE" "$DB_ADMIN_CLIENT" > "$DB_ADMIN_CREDENTIALS")
     chmod 0600 "$DB_ADMIN_CREDENTIALS"
     unset DB_ADMIN_PASSWORD
     if [ "$DB_REMOTE" = 1 ]; then
-        if [[ "$DB_ADMIN_CLIENT" == *:* ]]; then DB_ADMIN_CIDR="$DB_ADMIN_CLIENT/128"; else DB_ADMIN_CIDR="$DB_ADMIN_CLIENT/32"; fi
+        DB_ADMIN_CIDR="$DB_ADMIN_CLIENT"
         printf 'hostssl microcapsule %s %s scram-sha-256\n' "$DB_ADMIN_USERNAME" "$DB_ADMIN_CIDR" >> /etc/postgresql/19/main/pg_hba.conf
         pg_conftool 19 main set listen_addresses '*'
         systemctl restart postgresql@19-main.service

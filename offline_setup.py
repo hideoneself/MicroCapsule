@@ -26,8 +26,8 @@ PAGE = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta na
 <meta name="referrer" content="no-referrer"><title>微舱离线安装</title><style>
 :root{font-family:system-ui,-apple-system,"PingFang SC",sans-serif;color:#e7edf8;background:#101724}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 15% 0%,#203756 0,#101724 45%);min-height:100vh}.wrap{max-width:960px;margin:auto;padding:36px 20px 80px}.eyebrow{color:#7db5ff;font-size:13px;letter-spacing:.16em}h1{margin:10px 0;font-size:32px}p{color:#a8b8ce;line-height:1.6}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.card{background:#182335;border:1px solid #33445e;border-radius:18px;padding:23px;margin-top:19px;box-shadow:0 12px 38px #050a1555}h2{font-size:18px;margin:0 0 18px}.field{margin:13px 0}label{display:block;font-size:13px;color:#bfd0e7;margin-bottom:7px}input{width:100%;border:1px solid #435772;border-radius:10px;background:#0e1827;color:#fff;padding:12px 13px;font:inherit;outline:none}input:focus{border-color:#77afff;box-shadow:0 0 0 3px #477ecb33}.hint{font-size:12px;margin-top:6px}.toggle{display:flex;gap:10px;align-items:center;color:#d9e5f5}.toggle input{width:auto;accent-color:#6aa8ff}.actions{display:flex;gap:14px;align-items:center;margin-top:22px}button{border:0;border-radius:10px;background:#69a6ff;color:#07172b;padding:13px 20px;font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.badge{color:#83cbad;background:#123b35;border-radius:99px;padding:5px 11px;font-size:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0b1421;color:#b8d0ec;border-radius:11px;padding:16px;max-height:310px;overflow:auto;font-size:12px}.error{color:#ffaeae}.ok{color:#92d9b8}@media(max-width:700px){.grid{grid-template-columns:1fr}h1{font-size:26px}}
 </style></head><body><div class="wrap"><div class="eyebrow">MICROCAPSULE · OFFLINE SETUP</div><h1>微舱离线安装</h1><p>安装服务仅监听服务器本机。通过 SSH 端口转发访问此页面；填写配置后，安装器会完成签名验证、数据库初始化与服务启动。</p>
-<form id="setup"><div class="grid"><section class="card"><h2>01 · 平台配置</h2><div class="field"><label>一次性安装码</label><input id="token" type="password" autocomplete="off" required><div class="hint">在启动向导的终端中查看</div></div><div class="field"><label>管理员账号</label><input id="admin_username" value="admin" pattern="[A-Za-z0-9_]{3,32}" required></div><div class="field"><label>管理员密码</label><input id="admin_password" type="password" autocomplete="new-password" minlength="12" required></div><div class="field"><label>确认管理员密码</label><input id="admin_confirm" type="password" autocomplete="new-password" required></div><div class="field"><label>平台端口</label><input id="platform_port" type="number" value="8080" min="1024" max="65535" required></div></section>
-<section class="card"><h2>02 · PostgreSQL 19</h2><div class="field"><label>数据库管理账号</label><input id="db_username" value="microcapsule_db_admin" pattern="[A-Za-z0-9_]{3,32}" required></div><div class="field"><label>数据库管理密码</label><input id="db_password" type="password" autocomplete="new-password" placeholder="留空则自动生成随机密码"><div class="hint">自定义密码至少 16 字节；留空后凭据会保存到服务器 root 文件</div></div><div class="field"><label class="toggle"><input id="db_remote_enabled" type="checkbox">允许从指定电脑远程连接数据库</label></div><div class="field" id="client_wrap" hidden><label>允许连接的客户端 IP</label><input id="db_client_ip" placeholder="例如 10.10.10.12"><div class="hint">仅允许这一台电脑，数据库连接使用 SSL</div></div></section></div>
+<form id="setup"><div class="grid"><section class="card"><h2>01 · 平台配置</h2><div class="field"><label>一次性安装码</label><input id="token" type="password" autocomplete="off" required><div class="hint">在启动向导的终端中查看</div></div><div class="field"><label>管理员账号</label><input id="admin_username" placeholder="自行输入管理员账号" pattern="[A-Za-z0-9_]{3,32}" required></div><div class="field"><label>管理员密码</label><input id="admin_password" type="password" autocomplete="new-password" minlength="12" required></div><div class="field"><label>确认管理员密码</label><input id="admin_confirm" type="password" autocomplete="new-password" required></div><div class="field"><label>平台端口</label><input id="platform_port" type="number" value="__SUGGESTED_PORT__" min="1024" max="65535" required><div class="hint">已随机选择一个可用端口，也可以自行修改</div></div></section>
+<section class="card"><h2>02 · PostgreSQL 19</h2><div class="field"><label>数据库管理账号</label><input id="db_username" placeholder="自行输入数据库管理账号" pattern="[A-Za-z0-9_]{3,32}" required></div><div class="field"><label>数据库管理密码</label><input id="db_password" type="password" autocomplete="new-password" placeholder="留空则自动生成随机密码"><div class="hint">自定义密码至少 16 字节；留空后凭据会保存到服务器 root 文件</div></div><div class="field"><label class="toggle"><input id="db_remote_enabled" type="checkbox">允许从指定电脑或网段远程连接数据库</label></div><div class="field" id="client_wrap" hidden><label>允许连接的客户端 IP 或 CIDR 网段</label><input id="db_client_ip" placeholder="输入实际客户端 IP 或网段"><div class="hint">单个 IP 自动限制为 /32 或 /128；网段范围 IPv4 最宽 /16、IPv6 最宽 /64，连接须使用 SSL</div></div></section></div>
 <div class="card"><h2>03 · 确认并安装</h2><p>安装前请创建虚拟机快照。此向导仅用于全新 Ubuntu 24.04 系统，安装开始后不可在本页面重复执行。</p><div class="actions"><button id="start" type="submit">检查并开始安装</button><span class="badge" id="state">等待配置</span></div><p id="message" role="status"></p><pre id="log" hidden></pre></div></form></div>
 <script>
 const $=id=>document.getElementById(id), form=$('setup');let token='';let timer=null;
@@ -37,11 +37,25 @@ form.onsubmit=async e=>{e.preventDefault();if($('admin_password').value!==$('adm
 </script></body></html>"""
 
 
+def choose_platform_port() -> int:
+    """Suggest an available high port without depending on an internet service."""
+    for _ in range(100):
+        port = 20000 + secrets.randbelow(40000)
+        try:
+            with socket.socket() as probe:
+                probe.bind(("0.0.0.0", port))
+            return port
+        except OSError:
+            continue
+    raise RuntimeError("无法找到可用的平台端口")
+
+
 class State:
-    def __init__(self, token: str, root: Path, key: Path):
+    def __init__(self, token: str, root: Path, key: Path, suggested_port: int | None = None):
         self.token = token
         self.root = root
         self.key = key
+        self.suggested_port = suggested_port or choose_platform_port()
         self.lock = threading.Lock()
         self.phase = "idle"
         self.message = ""
@@ -113,7 +127,7 @@ def make_handler(state: State):
 
         def do_GET(self):
             if self.path == "/":
-                raw = PAGE.encode("utf-8")
+                raw = PAGE.replace("__SUGGESTED_PORT__", str(state.suggested_port)).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(raw)))
@@ -142,7 +156,7 @@ def make_handler(state: State):
                 if config["platform_port"] == self.server.server_port:
                     raise ValueError("平台端口不能与安装向导端口相同")
                 with socket.socket() as probe:
-                    probe.bind(("127.0.0.1", config["platform_port"]))
+                    probe.bind(("0.0.0.0", config["platform_port"]))
             except (ValueError, OSError, json.JSONDecodeError) as exc:
                 self.send_json(400, {"error": str(exc)})
                 return

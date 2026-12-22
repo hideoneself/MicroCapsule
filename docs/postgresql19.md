@@ -1,4 +1,4 @@
-# 微舱 1.8.5 · PostgreSQL 19 Web 向导离线安装
+# 微舱 1.8.6 · PostgreSQL 19 Web 向导离线安装
 
 适用于全新 Ubuntu Server 24.04 amd64、systemd、Python 3.12 和 OpenSSL 3。安装前创建虚拟机快照，保持 AppArmor 启用。安装器创建 19/main 集群、micro 普通数据库角色及 microcapsule 数据库，通过本机 Unix socket 和 peer 认证连接。默认端口 5432。
 
@@ -6,13 +6,13 @@
 
 ## 下载与校验
 
-从 [GitHub Release](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.5-pg19) 下载 tar.gz、同名 .sha256、.sig 和 prod-1.pub，放入同一目录。请通过可信渠道核对 prod-1.pub 的 SHA256 为
+从 [GitHub Release](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.6-pg19) 下载 tar.gz、同名 .sha256、.sig 和 prod-1.pub，放入同一目录。请通过可信渠道核对 prod-1.pub 的 SHA256 为
 `fc2142e7295d4bc1e2855067328d3a70549e1b7672e373748d32e4188e1a014d`。
 
 在该目录执行下列命令。任何校验失败时停止安装。
 
 ```bash
-name=MicroCapsule-1.8.5-PG19-Ubuntu24.04-amd64-20261222
+name=MicroCapsule-1.8.6-PG19-Ubuntu24.04-amd64-20261222
 sha256sum prod-1.pub
 sha256sum -c "$name.tar.gz.sha256"
 (printf '302a300506032b6570032100' | python3 -c 'import sys;sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))'; base64 -d prod-1.pub) > prod-1.der
@@ -24,11 +24,18 @@ bash backend/install.sh --check-package platform_dist.tar.gz --trust-key-id prod
 sudo /usr/bin/python3 offline_setup.py
 ```
 
-向导只监听服务器的 `127.0.0.1:8765`。在 Mac 或其他管理电脑上另开终端执行 `ssh -L 8765:127.0.0.1:8765 用户名@服务器IP`，然后在该电脑浏览器打开 `http://127.0.0.1:8765/`。启动向导的服务器终端会显示一次性安装码。按页面提示设置数据库管理账号和密码、是否允许远程访问及客户端 IP、平台管理员账号和密码、平台端口，然后点击安装。数据库密码留空时会自动生成随机密码。安装完成后关闭向导进程。
+向导只监听服务器的 `127.0.0.1:8765`。在 Mac 或其他管理电脑上另开终端执行 `ssh -L 8765:127.0.0.1:8765 用户名@服务器IP`，然后在该电脑浏览器打开 `http://127.0.0.1:8765/`。启动向导的服务器终端会显示一次性安装码。页面会随机建议一个当前可用的平台端口，可自行修改。管理员账号和数据库管理账号由安装者填写，不预填固定账号。数据库远程访问关闭时无需填写来源；开启时填写允许连接的客户端 IP 或 CIDR 网段。数据库密码留空时会自动生成随机密码。安装完成后关闭向导进程。
 
 向导仅用于全新系统。安装参数和密码通过 root 独占的临时文件传递，安装结束后自动删除。向导不提供公网访问入口；从另一台电脑操作时必须使用上述 SSH 端口转发。
 
-如果只使用命令行安装，可执行 `sudo bash backend/install.sh --trust-key-id prod-1 --trust-key ../prod-1.pub --db-admin-client 10.10.10.12`。此方式保留默认平台账号和随机初始密码；数据库管理账号与随机密码见下文。
+如果只使用命令行安装，先输入允许连接的客户端 IP 或 CIDR，再运行安装器：
+
+```bash
+read -r -p '允许连接的客户端 IP 或 CIDR: ' DB_CLIENT_RANGE
+sudo bash backend/install.sh --trust-key-id prod-1 --trust-key ../prod-1.pub --db-admin-client "$DB_CLIENT_RANGE"
+```
+
+此方式保留默认平台账号和随机初始密码；数据库管理账号与随机密码见下文。
 
 ## 验收
 
@@ -41,7 +48,7 @@ sudo cat /etc/microcapsule/db-admin-credentials
 
 确认两个服务 active，数据库主版本 19，迁移版本 019，健康接口 database 为 ok。访问 `http://服务器IP:向导所设端口/`，使用向导设置的管理员账号和密码登录。命令行安装使用默认账号 `admin`，初始密码通过 `sudo cat /opt/microcapsule/data/initial-admin-password.txt` 查看并在首次登录后修改。测试上传、访问、停止和重启应用，再重启虚拟机复查。Python 微应用需自行携带匹配的 wheel。本包未配置 Podman。
 
-如果启用数据库远程访问，将客户端 IP 设置为实际使用 Navicat 的电脑 IP。安装器只允许该 IP 通过 PostgreSQL SSL 连接 `microcapsule` 数据库。安装后用 `sudo cat /etc/microcapsule/db-admin-credentials` 查看连接信息；该文件仅 root 可读。Navicat 填写服务器 IP、端口 `5432`、数据库 `microcapsule`、向导设置的数据库账号及密码，SSL 模式设为 `require`。数据库账号拥有平台数据库角色 `micro` 的权限，不是 PostgreSQL 超级用户。若服务器有额外防火墙，还需只向指定客户端开放 TCP 5432。关闭远程访问时账号仍会创建，但 PostgreSQL 只监听本机。
+如果启用数据库远程访问，将允许来源设置为实际使用 Navicat 的电脑 IP，或明确需要的 CIDR 网段。单个 IPv4 地址会转换为 `/32`、单个 IPv6 地址会转换为 `/128`；网段范围 IPv4 最宽 `/16`、IPv6 最宽 `/64`，不接受全网开放。安装器只允许该范围通过 PostgreSQL SSL 连接 `microcapsule` 数据库。安装后用 `sudo cat /etc/microcapsule/db-admin-credentials` 查看连接信息；该文件仅 root 可读。Navicat 填写服务器 IP、端口 `5432`、数据库 `microcapsule`、向导设置的数据库账号及密码，SSL 模式设为 `require`。数据库账号拥有平台数据库角色 `micro` 的权限，不是 PostgreSQL 超级用户。若服务器有额外防火墙，还需只向指定来源开放 TCP 5432。关闭远程访问时账号仍会创建，但 PostgreSQL 只监听本机。
 
 ## 备份
 
@@ -55,4 +62,4 @@ sudo -u micro pg_dump -Fc microcapsule > "$dump" && pg_restore -f /dev/null "$du
 
 ## 已验证范围
 
-1.8.5 完整安装包已在空白 Ubuntu 24.04 amd64 虚拟机上通过断网 Web 向导安装、管理员登录、数据库远程认证与重启验收。详见 [断网实机验收记录](offline-web-acceptance-1.8.5.md)。
+1.8.5 完整安装包已在空白 Ubuntu 24.04 amd64 虚拟机上通过断网 Web 向导安装、管理员登录、数据库远程认证与重启验收。1.8.6 新增随机建议端口及自定义 IP/CIDR 范围，完整安装需再次在空白虚拟机上验收。
