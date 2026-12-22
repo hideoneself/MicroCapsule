@@ -55,4 +55,4 @@ sudo -u micro pg_dump -Fc microcapsule > "$dump" && pg_restore -f /dev/null "$du
 
 ## 已验证范围
 
-1.8.3 基础安装器已在全新 Ubuntu 24.04 amd64 虚拟机上完成断网安装和重启验收。1.8.4 源码及数据库迁移 019 已在断网测试机完成升级、健康检查、日志入库与历史日志导入验证。1.8.5 Web 向导需在恢复空白快照的虚拟机上完成端到端安装验收。
+1.8.5 完整安装包已在空白 Ubuntu 24.04 amd64 虚拟机上通过断网 Web 向导安装、管理员登录、数据库远程认证与重启验收。详见 [断网实机验收记录](offline-web-acceptance-1.8.5.md)。

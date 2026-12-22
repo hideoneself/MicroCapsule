@@ -1,6 +1,6 @@
 # 微舱（MicroCapsule）离线微应用托管平台
 
-[下载 1.8.5 PostgreSQL 19 Web 向导离线安装包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.5-pg19) · [安装与验收说明](docs/postgresql19.md) · [1.8.4 代码升级包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.4)
+[下载 1.8.5 PostgreSQL 19 Web 向导离线安装包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.5-pg19) · [安装说明](docs/postgresql19.md) · [断网实机验收记录](docs/offline-web-acceptance-1.8.5.md) · [1.8.4 代码升级包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.4)
 
 当前源码版本为 1.8.5。全新离线安装可使用上面的 PostgreSQL 19 Web 向导完整安装包；已有平台请使用平台升级功能，不能用完整安装包覆盖。
 
