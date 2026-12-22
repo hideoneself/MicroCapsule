@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""One-time localhost web wizard for the signed Ubuntu 24.04 offline installer."""
+
+from __future__ import annotations
+
+import argparse
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import platform
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "backend" / "tools"))
+from offline_setup_config import validate_setup_config  # noqa: E402
+
+
+PAGE = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><title>微舱离线安装</title><style>
+:root{font-family:system-ui,-apple-system,"PingFang SC",sans-serif;color:#e7edf8;background:#101724}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 15% 0%,#203756 0,#101724 45%);min-height:100vh}.wrap{max-width:960px;margin:auto;padding:36px 20px 80px}.eyebrow{color:#7db5ff;font-size:13px;letter-spacing:.16em}h1{margin:10px 0;font-size:32px}p{color:#a8b8ce;line-height:1.6}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.card{background:#182335;border:1px solid #33445e;border-radius:18px;padding:23px;margin-top:19px;box-shadow:0 12px 38px #050a1555}h2{font-size:18px;margin:0 0 18px}.field{margin:13px 0}label{display:block;font-size:13px;color:#bfd0e7;margin-bottom:7px}input{width:100%;border:1px solid #435772;border-radius:10px;background:#0e1827;color:#fff;padding:12px 13px;font:inherit;outline:none}input:focus{border-color:#77afff;box-shadow:0 0 0 3px #477ecb33}.hint{font-size:12px;margin-top:6px}.toggle{display:flex;gap:10px;align-items:center;color:#d9e5f5}.toggle input{width:auto;accent-color:#6aa8ff}.actions{display:flex;gap:14px;align-items:center;margin-top:22px}button{border:0;border-radius:10px;background:#69a6ff;color:#07172b;padding:13px 20px;font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.badge{color:#83cbad;background:#123b35;border-radius:99px;padding:5px 11px;font-size:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0b1421;color:#b8d0ec;border-radius:11px;padding:16px;max-height:310px;overflow:auto;font-size:12px}.error{color:#ffaeae}.ok{color:#92d9b8}@media(max-width:700px){.grid{grid-template-columns:1fr}h1{font-size:26px}}
+</style></head><body><div class="wrap"><div class="eyebrow">MICROCAPSULE · OFFLINE SETUP</div><h1>微舱离线安装</h1><p>安装服务仅监听服务器本机。通过 SSH 端口转发访问此页面；填写配置后，安装器会完成签名验证、数据库初始化与服务启动。</p>
+<form id="setup"><div class="grid"><section class="card"><h2>01 · 平台配置</h2><div class="field"><label>一次性安装码</label><input id="token" type="password" autocomplete="off" required><div class="hint">在启动向导的终端中查看</div></div><div class="field"><label>管理员账号</label><input id="admin_username" value="admin" pattern="[A-Za-z0-9_]{3,32}" required></div><div class="field"><label>管理员密码</label><input id="admin_password" type="password" autocomplete="new-password" minlength="12" required></div><div class="field"><label>确认管理员密码</label><input id="admin_confirm" type="password" autocomplete="new-password" required></div><div class="field"><label>平台端口</label><input id="platform_port" type="number" value="8080" min="1024" max="65535" required></div></section>
+<section class="card"><h2>02 · PostgreSQL 19</h2><div class="field"><label>数据库管理账号</label><input id="db_username" value="microcapsule_db_admin" pattern="[A-Za-z0-9_]{3,32}" required></div><div class="field"><label>数据库管理密码</label><input id="db_password" type="password" autocomplete="new-password" placeholder="留空则自动生成随机密码"><div class="hint">自定义密码至少 16 字节；留空后凭据会保存到服务器 root 文件</div></div><div class="field"><label class="toggle"><input id="db_remote_enabled" type="checkbox">允许从指定电脑远程连接数据库</label></div><div class="field" id="client_wrap" hidden><label>允许连接的客户端 IP</label><input id="db_client_ip" placeholder="例如 10.10.10.12"><div class="hint">仅允许这一台电脑，数据库连接使用 SSL</div></div></section></div>
+<div class="card"><h2>03 · 确认并安装</h2><p>安装前请创建虚拟机快照。此向导仅用于全新 Ubuntu 24.04 系统，安装开始后不可在本页面重复执行。</p><div class="actions"><button id="start" type="submit">检查并开始安装</button><span class="badge" id="state">等待配置</span></div><p id="message" role="status"></p><pre id="log" hidden></pre></div></form></div>
+<script>
+const $=id=>document.getElementById(id), form=$('setup');let token='';let timer=null;
+$('db_remote_enabled').onchange=()=>{$('client_wrap').hidden=!$('db_remote_enabled').checked;$('db_client_ip').required=$('db_remote_enabled').checked;if(!$('db_remote_enabled').checked)$('db_client_ip').value=''};
+async function poll(){try{const r=await fetch('/api/status',{headers:{'X-Setup-Token':token},cache:'no-store'});const x=await r.json();if(!r.ok)throw Error(x.error||'状态读取失败');$('state').textContent=x.phase==='running'?'安装中':x.phase==='succeeded'?'安装完成':'安装失败';$('message').textContent=x.message||'';$('message').className=x.phase==='failed'?'error':'ok';$('log').hidden=false;$('log').textContent=(x.lines||[]).join('\n');if(x.phase!=='running')clearInterval(timer)}catch(e){$('message').textContent=e.message;clearInterval(timer)}}
+form.onsubmit=async e=>{e.preventDefault();if($('admin_password').value!==$('admin_confirm').value){$('message').textContent='两次管理员密码不一致';$('message').className='error';return}token=$('token').value;const data={admin_username:$('admin_username').value,admin_password:$('admin_password').value,platform_port:Number($('platform_port').value),db_remote_enabled:$('db_remote_enabled').checked,db_client_ip:$('db_client_ip').value,db_username:$('db_username').value,db_password:$('db_password').value};try{const r=await fetch('/api/install',{method:'POST',headers:{'Content-Type':'application/json','X-Setup-Token':token},body:JSON.stringify(data)});const x=await r.json();if(!r.ok)throw Error(x.error||'安装请求失败');$('start').disabled=true;for(const input of form.querySelectorAll('input'))input.disabled=true;$('state').textContent='安装中';$('message').textContent='正在执行离线安装';await poll();timer=setInterval(poll,2000)}catch(e){$('message').textContent=e.message;$('message').className='error'}};
+</script></body></html>"""
+
+
+class State:
+    def __init__(self, token: str, root: Path, key: Path):
+        self.token = token
+        self.root = root
+        self.key = key
+        self.lock = threading.Lock()
+        self.phase = "idle"
+        self.message = ""
+        self.lines: list[str] = []
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return {"phase": self.phase, "message": self.message, "lines": self.lines[-150:]}
+
+    def start(self, config: dict) -> bool:
+        with self.lock:
+            if self.phase != "idle":
+                return False
+            self.phase = "running"
+            self.message = "正在验证并安装"
+        threading.Thread(target=self._install, args=(config,), daemon=True).start()
+        return True
+
+    def _install(self, config: dict) -> None:
+        try:
+            with tempfile.TemporaryDirectory(prefix="microcapsule-setup-") as directory:
+                config_file = Path(directory) / "setup.json"
+                fd = os.open(config_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as output:
+                    json.dump(config, output, ensure_ascii=False)
+                command = ["bash", str(self.root / "backend/install.sh"),
+                           "--package", str(self.root / "platform_dist.tar.gz"),
+                           "--trust-key-id", "prod-1", "--trust-key", str(self.key),
+                           "--setup-config", str(config_file)]
+                with subprocess.Popen(command, cwd=self.root, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, text=True, bufsize=1) as process:
+                    assert process.stdout is not None
+                    for line in process.stdout:
+                        # The installer must not print credentials; mask supplied values defensively.
+                        for secret in (config["admin_password"], config["db_password"]):
+                            if secret:
+                                line = line.replace(secret, "[REDACTED]")
+                        with self.lock:
+                            self.lines.append(line.rstrip()[:1000])
+                            self.lines = self.lines[-150:]
+                    result = process.wait()
+            with self.lock:
+                self.phase = "succeeded" if result == 0 else "failed"
+                self.message = (f"安装完成：打开 http://服务器IP:{config['platform_port']}/"
+                                if result == 0 else "安装失败；查看记录并恢复安装前快照后重试")
+        except Exception as exc:
+            with self.lock:
+                self.phase = "failed"
+                self.message = f"安装进程异常：{type(exc).__name__}"
+
+
+def make_handler(state: State):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, _format, *_args):
+            return  # Never log submitted form data or setup tokens.
+
+        def send_json(self, status: int, body: dict) -> None:
+            raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def authorized(self) -> bool:
+            return hmac.compare_digest(self.headers.get("X-Setup-Token", ""), state.token)
+
+        def do_GET(self):
+            if self.path == "/":
+                raw = PAGE.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Frame-Options", "DENY")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'")
+                self.end_headers()
+                self.wfile.write(raw)
+            elif self.path == "/api/status" and self.authorized():
+                self.send_json(200, state.snapshot())
+            else:
+                self.send_json(404, {"error": "页面不存在"})
+
+        def do_POST(self):
+            if self.path != "/api/install" or not self.authorized():
+                self.send_json(403, {"error": "安装码无效"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 8192 or self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                    raise ValueError("请求格式无效")
+                config = validate_setup_config(json.loads(self.rfile.read(length)))
+                if Path("/opt/microcapsule").exists() or Path("/etc/postgresql/19/main").exists():
+                    raise ValueError("检测到现有平台或 PostgreSQL 集群；此向导仅用于全新安装")
+                if config["platform_port"] == self.server.server_port:
+                    raise ValueError("平台端口不能与安装向导端口相同")
+                with socket.socket() as probe:
+                    probe.bind(("127.0.0.1", config["platform_port"]))
+            except (ValueError, OSError, json.JSONDecodeError) as exc:
+                self.send_json(400, {"error": str(exc)})
+                return
+            if not state.start(config):
+                self.send_json(409, {"error": "安装已开始，不能重复提交"})
+                return
+            self.send_json(202, {"status": "started"})
+
+    return Handler
+
+
+def preflight(root: Path, key: Path) -> None:
+    if os.geteuid() != 0:
+        raise SystemExit("请使用 sudo 启动离线安装向导")
+    release = Path("/etc/os-release").read_text()
+    if 'ID=ubuntu' not in release or 'VERSION_ID="24.04"' not in release and 'VERSION_ID=24.04' not in release:
+        raise SystemExit("仅支持 Ubuntu 24.04")
+    if sys.version_info[:2] != (3, 12) or platform.machine() != "x86_64":
+        raise SystemExit("需要 Ubuntu 24.04 amd64 的 Python 3.12")
+    if Path("/opt/microcapsule").exists() or Path("/etc/postgresql/19/main").exists():
+        raise SystemExit("检测到已有安装；请使用平台升级功能")
+    if shutil.disk_usage("/").free < 2 * 1024**3:
+        raise SystemExit("根分区至少需要 2 GB 可用空间")
+    result = subprocess.run(["bash", str(root / "backend/install.sh"),
+                             "--check-package", str(root / "platform_dist.tar.gz"),
+                             "--trust-key-id", "prod-1", "--trust-key", str(key)],
+                            cwd=root, capture_output=True, text=True, timeout=120)
+    if result.returncode:
+        raise SystemExit("安装包签名或文件清单校验失败：" + result.stderr[-300:])
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="微舱一次性离线 Web 安装向导")
+    parser.add_argument("--port", type=int, default=8765, help="本机向导端口（默认 8765）")
+    parser.add_argument("--trust-key", type=Path, default=Path(__file__).resolve().parent.parent / "prod-1.pub")
+    args = parser.parse_args()
+    if not 1024 <= args.port <= 65535:
+        parser.error("向导端口必须为 1024–65535")
+    root = Path(__file__).resolve().parent
+    key = args.trust_key.resolve()
+    preflight(root, key)
+    token = secrets.token_urlsafe(24)
+    state = State(token, root, key)
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(state))
+    server.daemon_threads = True
+    print(f"向导地址（服务器本机）：http://127.0.0.1:{args.port}/", flush=True)
+    print(f"一次性安装码：{token}", flush=True)
+    print(f"如在另一台电脑打开，先执行 SSH 端口转发：ssh -L {args.port}:127.0.0.1:{args.port} 用户名@服务器IP", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

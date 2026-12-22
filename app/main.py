@@ -215,32 +215,54 @@ def _stop_all_apps():
 
 def _ensure_initial_admin():
     """确保至少有一个管理员用户"""
+    import json
     from sqlalchemy.orm import sessionmaker
     from app.models.user import User
+    from app.services.auth import validate_password, validate_username
 
     Session = sessionmaker(bind=engine)
     db = Session()
     try:
-        admin = db.query(User).filter(User.username == "admin").first()
+        admin = db.query(User).filter(User.role == "admin").first()
+        setup_path = os.path.join(settings.data_dir, "initial-admin-setup.json")
         if not admin:
+            requested = None
+            if os.path.exists(setup_path):
+                with open(setup_path, "r", encoding="utf-8") as setup_file:
+                    requested = json.load(setup_file)
+                if (not isinstance(requested, dict) or set(requested) != {"username", "password"}
+                        or not isinstance(requested["username"], str)
+                        or not isinstance(requested["password"], str)
+                        or validate_username(requested["username"])
+                        or validate_password(requested["password"])):
+                    raise ValueError("Invalid initial administrator setup")
+                if db.query(User).filter(User.username == requested["username"]).first():
+                    raise ValueError("Initial administrator username already exists")
             admin = User(
-                username="admin",
+                username=requested["username"] if requested else "admin",
                 role="admin",
                 display_name="系统管理员",
-                password_changed=False,
+                password_changed=bool(requested),
             )
             import secrets
-            initial_password = secrets.token_urlsafe(24)
+            initial_password = requested["password"] if requested else secrets.token_urlsafe(24)
             admin.set_password(initial_password)
-            password_path = os.path.join(settings.data_dir, "initial-admin-password.txt")
-            fd = os.open(password_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
-            with os.fdopen(fd, "w", encoding="utf-8") as password_file:
-                os.fchmod(password_file.fileno(), 0o600)
-                password_file.write(initial_password + "\n")
+            if not requested:
+                password_path = os.path.join(settings.data_dir, "initial-admin-password.txt")
+                fd = os.open(password_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as password_file:
+                    os.fchmod(password_file.fileno(), 0o600)
+                    password_file.write(initial_password + "\n")
             db.add(admin)
             db.commit()
-            logger.warning("已创建管理员 admin，初始密码已写入受保护凭据文件；首次登录必须修改密码")
+            if requested:
+                os.unlink(setup_path)
+                logger.info("已按安装向导配置创建管理员账号")
+            else:
+                logger.warning("已创建管理员 admin，初始密码已写入受保护凭据文件；首次登录必须修改密码")
         else:
+            if os.path.exists(setup_path):
+                os.unlink(setup_path)
             logger.info("管理员用户已存在")
     finally:
         db.close()

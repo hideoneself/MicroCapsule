@@ -21,13 +21,14 @@ PROFILE_SOURCE="$SCRIPT_DIR/deploy/apparmor/microcapsule"
 log() { printf '[INFO] %s\n' "$*"; }
 fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
 usage() {
-    fail 'Usage: install.sh [--check-package archive | --package archive] --trust-key-id KEY_ID --trust-key /path/to/out-of-band.pub [--db-admin-client CLIENT_IP]'
+    fail 'Usage: install.sh [--check-package archive | --package archive] --trust-key-id KEY_ID --trust-key /path/to/out-of-band.pub [--db-admin-client CLIENT_IP] [--setup-config ROOT_ONLY_JSON]'
 }
 
 CHECK_ONLY=0
 KEY_ID=""
 TRUST_KEY=""
 DB_ADMIN_CLIENT=""
+SETUP_CONFIG=""
 while [ "$#" -gt 0 ]; do
     [ "$#" -ge 2 ] || usage
     case "$1" in
@@ -36,6 +37,7 @@ while [ "$#" -gt 0 ]; do
         --trust-key-id) KEY_ID="$2" ;;
         --trust-key) TRUST_KEY="$2" ;;
         --db-admin-client) DB_ADMIN_CLIENT="$2" ;;
+        --setup-config) SETUP_CONFIG="$2" ;;
         *) usage ;;
     esac
     shift 2
@@ -175,7 +177,7 @@ def verify(package, public_file, key_id, stage):
     required = {
         "requirements.lock.txt", "app/main.py", "app/run.py", "config.ini.example",
         "alembic.ini", "deploy/apparmor/microcapsule", "tools/check_bubblewrap.py",
-        "tools/healthcheck.py", "tools/updater.py", "app/services/bubblewrap.py",
+        "tools/healthcheck.py", "tools/updater.py", "tools/offline_setup_config.py", "app/services/bubblewrap.py",
         "app/services/app_lifecycle.py", "app/services/container_runtime.py",
         "app/services/maintenance.py", "app/services/sandbox_check.py",
         "app/services/operations.py", "app/services/upgrades.py", "app/services/release_trust.py",
@@ -194,6 +196,26 @@ print("Signed package validation passed")
 PY
 [ "$CHECK_ONLY" = 0 ] || exit 0
 PAYLOAD="$STAGE/backend"
+DB_ADMIN_USERNAME=microcapsule_db_admin
+DB_ADMIN_PASSWORD=""
+DB_REMOTE=0
+PLATFORM_PORT=8080
+if [ -n "$SETUP_CONFIG" ]; then
+    install -m 0600 /dev/null "$STAGE/setup-fields"
+    "$SYSTEM_PYTHON" -I "$SCRIPT_DIR/tools/offline_setup_config.py" emit "$SETUP_CONFIG" > "$STAGE/setup-fields" ||
+        fail 'Invalid root-only web installer configuration.'
+    mapfile -d '' -t SETUP_FIELDS < "$STAGE/setup-fields"
+    rm -f "$STAGE/setup-fields"
+    [ "${#SETUP_FIELDS[@]}" = 7 ] || fail 'Incomplete web installer configuration.'
+    PLATFORM_PORT="${SETUP_FIELDS[2]}"
+    DB_REMOTE="${SETUP_FIELDS[3]}"
+    DB_ADMIN_CLIENT="${SETUP_FIELDS[4]}"
+    DB_ADMIN_USERNAME="${SETUP_FIELDS[5]}"
+    DB_ADMIN_PASSWORD="${SETUP_FIELDS[6]}"
+    unset SETUP_FIELDS
+elif [ -n "$DB_ADMIN_CLIENT" ]; then
+    DB_REMOTE=1
+fi
 if [ -d "$PAYLOAD/wheels" ]; then
     "$SYSTEM_PYTHON" -I - "$PAYLOAD/wheels/target.json" <<'PYTARGET'
 import json
@@ -254,8 +276,7 @@ install_system_packages() {
 PG19=0
 if [ -f "$PAYLOAD/wheels/postgresql-19" ]; then
     PG19=1
-    if [ "$CHECK_ONLY" = 0 ]; then
-        [ -n "$DB_ADMIN_CLIENT" ] || fail 'Specify the remote database management client with --db-admin-client CLIENT_IP.'
+    if [ "$DB_REMOTE" = 1 ]; then
         DB_ADMIN_CLIENT=$("$SYSTEM_PYTHON" -I - "$DB_ADMIN_CLIENT" <<'PYIP'
 import ipaddress
 import sys
@@ -543,6 +564,27 @@ else:
         raise ValueError("Invalid shared configuration")
 PYCONFIG
 
+if [ -n "$SETUP_CONFIG" ]; then
+    runuser -u "$PLATFORM_USER" -- "$SYSTEM_PYTHON" -I - "$CONFIG_FILE" "$PLATFORM_PORT" <<'PYPORT'
+import configparser
+import os
+from pathlib import Path
+import sys
+
+target = Path(sys.argv[1])
+config = configparser.ConfigParser(interpolation=None)
+config.read(target, encoding="utf-8")
+config.set("server", "port", sys.argv[2])
+temporary = target.with_name(target.name + ".setup-tmp")
+fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as output:
+    config.write(output)
+os.replace(temporary, target)
+PYPORT
+    "$SYSTEM_PYTHON" -I "$SCRIPT_DIR/tools/offline_setup_config.py" admin-file "$SETUP_CONFIG" \
+        "$INSTALL_DIR/data/initial-admin-setup.json" "$(id -u "$PLATFORM_USER")" "$(id -g "$PLATFORM_USER")"
+fi
+
 if [ "$PG19" = 1 ]; then
     [ -f /etc/postgresql/19/main/postgresql.conf ] || pg_createcluster 19 main
     systemctl enable --now postgresql.service
@@ -557,20 +599,28 @@ if [ "$PG19" = 1 ]; then
     runuser -u micro -- sed -i 's|^connection = sqlite:///\./data/platform\.db$|connection = postgresql+psycopg:///microcapsule|' "$CONFIG_FILE"
     grep -Fxq 'connection = postgresql+psycopg:///microcapsule' "$CONFIG_FILE" ||
         fail 'PostgreSQL configuration failed'
-    [ "$(pg_admin psql -XAtw -d postgres -c 'SHOW ssl')" = on ] ||
-        fail 'PostgreSQL SSL is required for remote database management.'
-    DB_ADMIN_PASSWORD=$("$SYSTEM_PYTHON" -I -c 'import secrets; print(secrets.token_urlsafe(36))')
-    printf "CREATE ROLE microcapsule_db_admin LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '%s';\nGRANT micro TO microcapsule_db_admin;\n" "$DB_ADMIN_PASSWORD" |
+    if [ "$DB_REMOTE" = 1 ]; then
+        [ "$(pg_admin psql -XAtw -d postgres -c 'SHOW ssl')" = on ] ||
+            fail 'PostgreSQL SSL is required for remote database management.'
+    fi
+    if [ -z "$DB_ADMIN_PASSWORD" ]; then
+        DB_ADMIN_PASSWORD=$("$SYSTEM_PYTHON" -I -c 'import secrets; print(secrets.token_urlsafe(36))')
+    fi
+    DB_ADMIN_PASSWORD_SQL=${DB_ADMIN_PASSWORD//\'/\'\'}
+    printf "SET standard_conforming_strings = on;\nCREATE ROLE \"%s\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '%s';\nGRANT micro TO \"%s\";\n" "$DB_ADMIN_USERNAME" "$DB_ADMIN_PASSWORD_SQL" "$DB_ADMIN_USERNAME" |
         pg_admin psql -Xw -v ON_ERROR_STOP=1 -d postgres >/dev/null
+    unset DB_ADMIN_PASSWORD_SQL
     install -d -o root -g root -m 0700 /etc/microcapsule
-    (umask 077; printf 'Host: server IP\nPort: 5432\nDatabase: microcapsule\nUsername: microcapsule_db_admin\nPassword: %s\nAllowed client IP: %s\nSSL mode: require\n' "$DB_ADMIN_PASSWORD" "$DB_ADMIN_CLIENT" > "$DB_ADMIN_CREDENTIALS")
+    (umask 077; printf 'Host: server IP\nPort: 5432\nDatabase: microcapsule\nUsername: %s\nPassword: %s\nRemote access: %s\nAllowed client IP: %s\nSSL mode: require\n' "$DB_ADMIN_USERNAME" "$DB_ADMIN_PASSWORD" "$DB_REMOTE" "$DB_ADMIN_CLIENT" > "$DB_ADMIN_CREDENTIALS")
     chmod 0600 "$DB_ADMIN_CREDENTIALS"
     unset DB_ADMIN_PASSWORD
-    if [[ "$DB_ADMIN_CLIENT" == *:* ]]; then DB_ADMIN_CIDR="$DB_ADMIN_CLIENT/128"; else DB_ADMIN_CIDR="$DB_ADMIN_CLIENT/32"; fi
-    printf 'hostssl microcapsule microcapsule_db_admin %s scram-sha-256\n' "$DB_ADMIN_CIDR" >> /etc/postgresql/19/main/pg_hba.conf
-    pg_conftool 19 main set listen_addresses '*'
-    systemctl restart postgresql@19-main.service
-    pg_admin psql -XAtw -d postgres -c 'SELECT 1' >/dev/null || fail 'PostgreSQL failed to restart after remote access configuration.'
+    if [ "$DB_REMOTE" = 1 ]; then
+        if [[ "$DB_ADMIN_CLIENT" == *:* ]]; then DB_ADMIN_CIDR="$DB_ADMIN_CLIENT/128"; else DB_ADMIN_CIDR="$DB_ADMIN_CLIENT/32"; fi
+        printf 'hostssl microcapsule %s %s scram-sha-256\n' "$DB_ADMIN_USERNAME" "$DB_ADMIN_CIDR" >> /etc/postgresql/19/main/pg_hba.conf
+        pg_conftool 19 main set listen_addresses '*'
+        systemctl restart postgresql@19-main.service
+        pg_admin psql -XAtw -d postgres -c 'SELECT 1' >/dev/null || fail 'PostgreSQL failed to restart after remote access configuration.'
+    fi
     log "Database management credentials saved to $DB_ADMIN_CREDENTIALS"
 fi
 

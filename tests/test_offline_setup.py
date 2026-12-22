@@ -1,0 +1,107 @@
+"""Critical setup validation and one-time wizard request checks."""
+
+import json
+from pathlib import Path
+import sys
+import threading
+import time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from offline_setup_config import read_setup_file, validate_setup_config
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from offline_setup import State, ThreadingHTTPServer, make_handler
+
+
+def valid_config():
+    return {
+        "admin_username": "platform_admin", "admin_password": "long-admin-password-123",
+        "platform_port": 8080, "db_remote_enabled": True,
+        "db_client_ip": "10.10.10.12", "db_username": "db_manager",
+        "db_password": "long-database-password-123",
+    }
+
+
+def test_setup_validation_rejects_unsafe_values():
+    assert validate_setup_config(valid_config())["db_client_ip"] == "10.10.10.12"
+    for field, value in (
+        ("platform_port", 8081), ("platform_port", True),
+        ("db_client_ip", "10.10.10.0/24"),
+        ("admin_password", "short"), ("db_username", "postgres"),
+        ("db_password", "weak"),
+    ):
+        candidate = valid_config()
+        candidate[field] = value
+        try:
+            validate_setup_config(candidate)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted invalid {field}")
+
+
+def test_setup_file_requires_root_only_mode(tmp_path):
+    config_file = tmp_path / "setup.json"
+    config_file.write_text(json.dumps(valid_config()))
+    config_file.chmod(0o644)
+    try:
+        read_setup_file(config_file)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted world-readable setup secrets")
+
+
+def test_wizard_rejects_missing_token_and_does_not_echo_secrets(tmp_path):
+    state = State("one-time-secret", tmp_path, tmp_path / "pub")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}"
+        with urlopen(url + "/") as response:
+            page = response.read().decode()
+        assert "long-admin-password-123" not in page
+        request = Request(url + "/api/install", data=json.dumps(valid_config()).encode(),
+                          headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            urlopen(request)
+        except HTTPError as exc:
+            assert exc.code == 403
+        else:
+            raise AssertionError("install accepted without token")
+        assert state.snapshot()["phase"] == "idle"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_install_worker_uses_private_config_and_runs_only_once(tmp_path):
+    backend = tmp_path / "backend"
+    backend.mkdir()
+    installer = backend / "install.sh"
+    installer.write_text('''#!/bin/bash
+set -e
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --setup-config ]; then
+    [ "$(stat -c %a "$2" 2>/dev/null || stat -f %Lp "$2")" = 600 ]
+    grep -q 'platform_admin' "$2"
+    echo 'install-complete'
+    exit 0
+  fi
+  shift
+done
+exit 1
+''')
+    state = State("token", tmp_path, tmp_path / "pub")
+    assert state.start(valid_config())
+    assert not state.start(valid_config())
+    deadline = time.monotonic() + 5
+    while state.snapshot()["phase"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.01)
+    snapshot = state.snapshot()
+    assert snapshot["phase"] == "succeeded"
+    assert "install-complete" in snapshot["lines"]
+    assert valid_config()["admin_password"] not in repr(snapshot)

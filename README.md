@@ -1,8 +1,8 @@
 # 微舱（MicroCapsule）离线微应用托管平台
 
-[下载 1.8.4 PostgreSQL 19 完整离线安装包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.4-pg19-r1) · [安装与验收说明](docs/postgresql19.md) · [1.8.4 代码升级包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.4)
+[下载 1.8.5 PostgreSQL 19 Web 向导离线安装包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.5-pg19) · [安装与验收说明](docs/postgresql19.md) · [1.8.4 代码升级包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.4)
 
-当前源码版本为 1.8.4。已有平台可使用对应的签名代码升级包；全新离线安装可直接使用上面的 PostgreSQL 19 完整安装包。
+当前源码版本为 1.8.5。全新离线安装可使用上面的 PostgreSQL 19 Web 向导完整安装包；已有平台请使用平台升级功能，不能用完整安装包覆盖。
 
 适用于全新 Ubuntu Server 24.04 amd64。请下载 Release 附件，源码压缩包不含系统依赖。已有 SQLite 实例请勿直接覆盖安装。
 
@@ -78,8 +78,8 @@ sudo bash backend/install.sh --package /交付目录/platform_dist.tar.gz \
 离线安装使用签名归档内的系统包和 wheel。服务通过独立 venv 启动，读取持久化配置，
 保持单 worker（调度与运行时锁尚未支持多 worker）。
 
-新安装的管理员为 `admin`，随机初始密码在
-`/opt/microcapsule/data/initial-admin-password.txt`，文件权限 600；首次登录必须修改。
+命令行新安装的管理员默认为 `admin`，随机初始密码在
+`/opt/microcapsule/data/initial-admin-password.txt`，文件权限 600；首次登录必须修改。使用 Web 离线向导时，管理员账号和密码由安装者设置，不生成初始密码文件。
 重装不会重置已有管理员密码。
 
 当前安装器默认启用 Bubblewrap，并配置 `Delegate=cpu memory pids`、
