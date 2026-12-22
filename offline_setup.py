@@ -169,7 +169,7 @@ def make_handler(state: State):
             return hmac.compare_digest(self.headers.get("X-Setup-Token", ""), state.token)
 
         def do_GET(self):
-            if self.path == "/":
+            if self.path.partition("?")[0] == "/":
                 raw = PAGE.replace("__SUGGESTED_PORT__", str(state.suggested_port)).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")

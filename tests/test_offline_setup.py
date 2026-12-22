@@ -1,6 +1,7 @@
 """Critical setup validation and one-time wizard request checks."""
 
 import json
+import io
 from pathlib import Path
 import sys
 import threading
@@ -68,6 +69,9 @@ def test_wizard_rejects_missing_token_and_does_not_echo_secrets(tmp_path):
         url = f"http://127.0.0.1:{server.server_port}"
         with urlopen(url + "/") as response:
             page = response.read().decode()
+        with urlopen(url + "/?") as response:
+            assert response.status == 200
+            assert response.read().decode() == page
         assert "long-admin-password-123" not in page
         assert 'id="platform_port" type="number" value="34567"' in page
         assert 'id="admin_username" value=' not in page
@@ -138,3 +142,17 @@ def test_lan_ip_detection(monkeypatch):
 
 def test_random_wizard_port_is_high_and_available():
     assert 20000 <= wizard.choose_wizard_port("127.0.0.1") < 60000
+
+
+def test_wizard_home_accepts_query_string(tmp_path):
+    handler_type = make_handler(State("token", tmp_path, tmp_path / "pub", suggested_port=34567))
+    handler = object.__new__(handler_type)
+    handler.path = "/?"
+    handler.wfile = io.BytesIO()
+    statuses = []
+    handler.send_response = statuses.append
+    handler.send_header = lambda *_args: None
+    handler.end_headers = lambda: None
+    handler.do_GET()
+    assert statuses == [200]
+    assert "微舱离线安装" in handler.wfile.getvalue().decode()
