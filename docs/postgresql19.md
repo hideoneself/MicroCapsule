@@ -1,4 +1,4 @@
-# 微舱 1.8.6 · PostgreSQL 19 Web 向导离线安装
+# 微舱 1.8.7 · PostgreSQL 19 Web 向导离线安装
 
 适用于全新 Ubuntu Server 24.04 amd64、systemd、Python 3.12 和 OpenSSL 3。安装前创建虚拟机快照，保持 AppArmor 启用。安装器创建 19/main 集群、micro 普通数据库角色及 microcapsule 数据库，通过本机 Unix socket 和 peer 认证连接。默认端口 5432。
 
@@ -6,13 +6,13 @@
 
 ## 下载与校验
 
-从 [GitHub Release](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.6-pg19) 下载 tar.gz、同名 .sha256、.sig 和 prod-1.pub，放入同一目录。请通过可信渠道核对 prod-1.pub 的 SHA256 为
+从 [GitHub Release](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.7-pg19) 下载 tar.gz、同名 .sha256、.sig 和 prod-1.pub，放入同一目录。请通过可信渠道核对 prod-1.pub 的 SHA256 为
 `fc2142e7295d4bc1e2855067328d3a70549e1b7672e373748d32e4188e1a014d`。
 
 在该目录执行下列命令。任何校验失败时停止安装。
 
 ```bash
-name=MicroCapsule-1.8.6-PG19-Ubuntu24.04-amd64-20261222
+name=MicroCapsule-1.8.7-PG19-Ubuntu24.04-amd64-20261222
 sha256sum prod-1.pub
 sha256sum -c "$name.tar.gz.sha256"
 (printf '302a300506032b6570032100' | python3 -c 'import sys;sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))'; base64 -d prod-1.pub) > prod-1.der
@@ -24,9 +24,9 @@ bash backend/install.sh --check-package platform_dist.tar.gz --trust-key-id prod
 sudo /usr/bin/python3 offline_setup.py
 ```
 
-向导只监听服务器的 `127.0.0.1:8765`。在 Mac 或其他管理电脑上另开终端执行 `ssh -L 8765:127.0.0.1:8765 用户名@服务器IP`，然后在该电脑浏览器打开 `http://127.0.0.1:8765/`。启动向导的服务器终端会显示一次性安装码。页面会随机建议一个当前可用的平台端口，可自行修改。管理员账号和数据库管理账号由安装者填写，不预填固定账号。数据库远程访问关闭时无需填写来源；开启时填写允许连接的客户端 IP 或 CIDR 网段。数据库密码留空时会自动生成随机密码。安装完成后关闭向导进程。
+向导自动识别服务器唯一的私有局域网 IPv4 地址，并随机选择一个可用的向导端口；如有多个网卡，可用 `--listen-ip 服务器局域网IP` 明确指定。启动终端会显示 `http://服务器IP:随机端口/` 和一次性安装码。在局域网电脑浏览器直接打开显示的地址，无需 SSH 端口转发。页面会随机建议一个当前可用的平台端口，可自行修改。管理员账号和数据库管理账号由安装者填写，不预填固定账号。数据库远程访问关闭时无需填写来源；开启时填写允许连接的客户端 IP 或 CIDR 网段。数据库密码留空时会自动生成随机密码。安装完成后关闭向导进程。
 
-向导仅用于全新系统。安装参数和密码通过 root 独占的临时文件传递，安装结束后自动删除。向导不提供公网访问入口；从另一台电脑操作时必须使用上述 SSH 端口转发。
+向导仅用于全新系统，并只绑定选定的私有局域网 IP。安装参数和密码在服务器上通过 root 独占的临时文件传递，安装结束后自动删除。**HTTP 会在局域网中明文传输填写的管理员和数据库密码**；只在隔离、可信的局域网使用，勿将向导端口映射到公网。安装完成后立即停止向导。
 
 如果只使用命令行安装，先输入允许连接的客户端 IP 或 CIDR，再运行安装器：
 
@@ -62,4 +62,4 @@ sudo -u micro pg_dump -Fc microcapsule > "$dump" && pg_restore -f /dev/null "$du
 
 ## 已验证范围
 
-1.8.5 完整安装包已在空白 Ubuntu 24.04 amd64 虚拟机上通过断网 Web 向导安装、管理员登录、数据库远程认证与重启验收。1.8.6 新增随机建议端口及自定义 IP/CIDR 范围，完整安装需再次在空白虚拟机上验收。
+1.8.5 完整安装包已在空白 Ubuntu 24.04 amd64 虚拟机上通过断网 Web 向导安装、管理员登录、数据库远程认证与重启验收。1.8.7 改为私有局域网 IP 直连的随机端口 HTTP 向导；完整安装需再次在空白虚拟机上验收。

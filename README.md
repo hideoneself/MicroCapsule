@@ -1,8 +1,8 @@
 # 微舱（MicroCapsule）离线微应用托管平台
 
-[下载 1.8.6 PostgreSQL 19 Web 向导离线安装包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.6-pg19) · [安装说明](docs/postgresql19.md) · [1.8.4 代码升级包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.4)
+[下载 1.8.7 PostgreSQL 19 Web 向导离线安装包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.7-pg19) · [安装说明](docs/postgresql19.md) · [1.8.4 代码升级包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.4)
 
-当前源码版本为 1.8.6。全新离线安装可使用上面的 PostgreSQL 19 Web 向导完整安装包；已有平台请使用平台升级功能，不能用完整安装包覆盖。
+当前源码版本为 1.8.7。全新离线安装可使用上面的 PostgreSQL 19 Web 向导完整安装包；已有平台请使用平台升级功能，不能用完整安装包覆盖。
 
 适用于全新 Ubuntu Server 24.04 amd64。请下载 Release 附件，源码压缩包不含系统依赖。已有 SQLite 实例请勿直接覆盖安装。
 

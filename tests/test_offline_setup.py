@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from offline_setup_config import read_setup_file, validate_setup_config
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import offline_setup as wizard
 from offline_setup import State, ThreadingHTTPServer, choose_platform_port, make_handler
 
 
@@ -117,3 +118,23 @@ exit 1
 def test_random_default_port_is_high_and_available():
     for _ in range(4):
         assert 20000 <= choose_platform_port() < 60000
+
+
+def test_lan_ip_detection(monkeypatch):
+    class Completed:
+        stdout = json.dumps([{"ifname": "ens160", "operstate": "UP", "addr_info": [
+            {"family": "inet", "local": "10.10.10.153"}]}])
+
+    monkeypatch.setattr(wizard.subprocess, "run", lambda *_args, **_kwargs: Completed())
+    assert wizard.detect_lan_ip() == "10.10.10.153"
+    assert wizard.detect_lan_ip("10.10.10.153") == "10.10.10.153"
+    try:
+        wizard.detect_lan_ip("10.10.10.12")
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("accepted an unassigned listen IP")
+
+
+def test_random_wizard_port_is_high_and_available():
+    assert 20000 <= wizard.choose_wizard_port("127.0.0.1") < 60000

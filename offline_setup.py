@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""One-time localhost web wizard for the signed Ubuntu 24.04 offline installer."""
+"""One-time LAN web wizard for the signed Ubuntu 24.04 offline installer."""
 
 from __future__ import annotations
 
 import argparse
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ from offline_setup_config import validate_setup_config  # noqa: E402
 PAGE = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer"><title>微舱离线安装</title><style>
 :root{font-family:system-ui,-apple-system,"PingFang SC",sans-serif;color:#e7edf8;background:#101724}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 15% 0%,#203756 0,#101724 45%);min-height:100vh}.wrap{max-width:960px;margin:auto;padding:36px 20px 80px}.eyebrow{color:#7db5ff;font-size:13px;letter-spacing:.16em}h1{margin:10px 0;font-size:32px}p{color:#a8b8ce;line-height:1.6}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.card{background:#182335;border:1px solid #33445e;border-radius:18px;padding:23px;margin-top:19px;box-shadow:0 12px 38px #050a1555}h2{font-size:18px;margin:0 0 18px}.field{margin:13px 0}label{display:block;font-size:13px;color:#bfd0e7;margin-bottom:7px}input{width:100%;border:1px solid #435772;border-radius:10px;background:#0e1827;color:#fff;padding:12px 13px;font:inherit;outline:none}input:focus{border-color:#77afff;box-shadow:0 0 0 3px #477ecb33}.hint{font-size:12px;margin-top:6px}.toggle{display:flex;gap:10px;align-items:center;color:#d9e5f5}.toggle input{width:auto;accent-color:#6aa8ff}.actions{display:flex;gap:14px;align-items:center;margin-top:22px}button{border:0;border-radius:10px;background:#69a6ff;color:#07172b;padding:13px 20px;font-weight:700;cursor:pointer}button:disabled{opacity:.45;cursor:not-allowed}.badge{color:#83cbad;background:#123b35;border-radius:99px;padding:5px 11px;font-size:12px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#0b1421;color:#b8d0ec;border-radius:11px;padding:16px;max-height:310px;overflow:auto;font-size:12px}.error{color:#ffaeae}.ok{color:#92d9b8}@media(max-width:700px){.grid{grid-template-columns:1fr}h1{font-size:26px}}
-</style></head><body><div class="wrap"><div class="eyebrow">MICROCAPSULE · OFFLINE SETUP</div><h1>微舱离线安装</h1><p>安装服务仅监听服务器本机。通过 SSH 端口转发访问此页面；填写配置后，安装器会完成签名验证、数据库初始化与服务启动。</p>
+</style></head><body><div class="wrap"><div class="eyebrow">MICROCAPSULE · OFFLINE SETUP</div><h1>微舱离线安装</h1><p>在隔离的可信局域网内，直接访问服务器 IP 和随机端口。HTTP 会明文传输填写的密码；请勿将安装向导端口开放到互联网。提交后，安装器会完成签名验证、数据库初始化与服务启动。</p>
 <form id="setup"><div class="grid"><section class="card"><h2>01 · 平台配置</h2><div class="field"><label>一次性安装码</label><input id="token" type="password" autocomplete="off" required><div class="hint">在启动向导的终端中查看</div></div><div class="field"><label>管理员账号</label><input id="admin_username" placeholder="自行输入管理员账号" pattern="[A-Za-z0-9_]{3,32}" required></div><div class="field"><label>管理员密码</label><input id="admin_password" type="password" autocomplete="new-password" minlength="12" required></div><div class="field"><label>确认管理员密码</label><input id="admin_confirm" type="password" autocomplete="new-password" required></div><div class="field"><label>平台端口</label><input id="platform_port" type="number" value="__SUGGESTED_PORT__" min="1024" max="65535" required><div class="hint">已随机选择一个可用端口，也可以自行修改</div></div></section>
 <section class="card"><h2>02 · PostgreSQL 19</h2><div class="field"><label>数据库管理账号</label><input id="db_username" placeholder="自行输入数据库管理账号" pattern="[A-Za-z0-9_]{3,32}" required></div><div class="field"><label>数据库管理密码</label><input id="db_password" type="password" autocomplete="new-password" placeholder="留空则自动生成随机密码"><div class="hint">自定义密码至少 16 字节；留空后凭据会保存到服务器 root 文件</div></div><div class="field"><label class="toggle"><input id="db_remote_enabled" type="checkbox">允许从指定电脑或网段远程连接数据库</label></div><div class="field" id="client_wrap" hidden><label>允许连接的客户端 IP 或 CIDR 网段</label><input id="db_client_ip" placeholder="输入实际客户端 IP 或网段"><div class="hint">单个 IP 自动限制为 /32 或 /128；网段范围 IPv4 最宽 /16、IPv6 最宽 /64，连接须使用 SSL</div></div></section></div>
 <div class="card"><h2>03 · 确认并安装</h2><p>安装前请创建虚拟机快照。此向导仅用于全新 Ubuntu 24.04 系统，安装开始后不可在本页面重复执行。</p><div class="actions"><button id="start" type="submit">检查并开始安装</button><span class="badge" id="state">等待配置</span></div><p id="message" role="status"></p><pre id="log" hidden></pre></div></form></div>
@@ -37,10 +38,12 @@ form.onsubmit=async e=>{e.preventDefault();if($('admin_password').value!==$('adm
 </script></body></html>"""
 
 
-def choose_platform_port() -> int:
+def choose_platform_port(*, excluded: tuple[int, ...] = ()) -> int:
     """Suggest an available high port without depending on an internet service."""
     for _ in range(100):
         port = 20000 + secrets.randbelow(40000)
+        if port in excluded:
+            continue
         try:
             with socket.socket() as probe:
                 probe.bind(("0.0.0.0", port))
@@ -48,6 +51,40 @@ def choose_platform_port() -> int:
         except OSError:
             continue
     raise RuntimeError("无法找到可用的平台端口")
+
+
+def detect_lan_ip(requested: str | None = None) -> str:
+    result = subprocess.run(["ip", "-j", "-4", "address", "show", "scope", "global"],
+                            capture_output=True, text=True, timeout=10, check=True)
+    addresses = [entry["local"] for interface in json.loads(result.stdout)
+                 if interface.get("ifname") != "lo" and interface.get("operstate") == "UP"
+                 for entry in interface.get("addr_info", []) if entry.get("family") == "inet"]
+    if requested is not None:
+        try:
+            address = str(ipaddress.IPv4Address(requested))
+        except ipaddress.AddressValueError as exc:
+            raise SystemExit("--listen-ip 必须是服务器网卡上的 IPv4 地址") from exc
+        if address not in addresses:
+            raise SystemExit("--listen-ip 不属于已启用的服务器网卡")
+        if not ipaddress.IPv4Address(address).is_private:
+            raise SystemExit("HTTP 安装向导仅允许绑定私有局域网地址")
+        return address
+    addresses = [address for address in addresses if ipaddress.IPv4Address(address).is_private]
+    if len(addresses) != 1:
+        raise SystemExit("无法唯一确定服务器 IP；请用 --listen-ip 指定已启用网卡的 IPv4 地址")
+    return addresses[0]
+
+
+def choose_wizard_port(address: str) -> int:
+    for _ in range(100):
+        port = 20000 + secrets.randbelow(40000)
+        try:
+            with socket.socket() as probe:
+                probe.bind((address, port))
+            return port
+        except OSError:
+            continue
+    raise RuntimeError("无法找到可用的向导端口")
 
 
 class State:
@@ -60,6 +97,7 @@ class State:
         self.phase = "idle"
         self.message = ""
         self.lines: list[str] = []
+        self.shutdown_callback = None
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -99,12 +137,17 @@ class State:
                     result = process.wait()
             with self.lock:
                 self.phase = "succeeded" if result == 0 else "failed"
-                self.message = (f"安装完成：打开 http://服务器IP:{config['platform_port']}/"
-                                if result == 0 else "安装失败；查看记录并恢复安装前快照后重试")
+                self.message = (f"安装完成：打开 http://服务器IP:{config['platform_port']}/；向导将在两分钟后关闭"
+                                if result == 0 else "安装失败；查看记录并恢复安装前快照后重试；向导将在两分钟后关闭")
         except Exception as exc:
             with self.lock:
                 self.phase = "failed"
                 self.message = f"安装进程异常：{type(exc).__name__}"
+        finally:
+            if self.shutdown_callback:
+                timer = threading.Timer(120, self.shutdown_callback)
+                timer.daemon = True
+                timer.start()
 
 
 def make_handler(state: State):
@@ -190,21 +233,25 @@ def preflight(root: Path, key: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="微舱一次性离线 Web 安装向导")
-    parser.add_argument("--port", type=int, default=8765, help="本机向导端口（默认 8765）")
+    parser.add_argument("--listen-ip", help="服务器局域网 IPv4 地址；单网卡时自动识别")
+    parser.add_argument("--port", type=int, help="HTTP 向导端口；默认随机选择可用端口")
     parser.add_argument("--trust-key", type=Path, default=Path(__file__).resolve().parent.parent / "prod-1.pub")
     args = parser.parse_args()
-    if not 1024 <= args.port <= 65535:
+    if args.port is not None and not 1024 <= args.port <= 65535:
         parser.error("向导端口必须为 1024–65535")
     root = Path(__file__).resolve().parent
     key = args.trust_key.resolve()
     preflight(root, key)
+    address = detect_lan_ip(args.listen_ip)
+    wizard_port = args.port or choose_wizard_port(address)
     token = secrets.token_urlsafe(24)
-    state = State(token, root, key)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(state))
+    state = State(token, root, key, suggested_port=choose_platform_port(excluded=(wizard_port,)))
+    server = ThreadingHTTPServer((address, wizard_port), make_handler(state))
     server.daemon_threads = True
-    print(f"向导地址（服务器本机）：http://127.0.0.1:{args.port}/", flush=True)
+    state.shutdown_callback = server.shutdown
+    print(f"向导地址：http://{address}:{wizard_port}/", flush=True)
     print(f"一次性安装码：{token}", flush=True)
-    print(f"如在另一台电脑打开，先执行 SSH 端口转发：ssh -L {args.port}:127.0.0.1:{args.port} 用户名@服务器IP", flush=True)
+    print("HTTP 会明文传输安装密码；仅在隔离的可信局域网使用，安装完成后关闭向导。", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
