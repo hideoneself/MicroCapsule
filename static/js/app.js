@@ -745,6 +745,7 @@
         if (page === "reports" && document.getElementById("nav-reports")?.classList.contains("hidden")) {
             page = "dashboard";
         }
+        if (page === "admin-storage" && state.user?.role !== "admin") page = "dashboard";
         if (page === "admin-reports" && state.user?.role !== "admin") page = "dashboard";
         if (page === 'admin-api-records' && state.user?.role !== 'admin') page = 'dashboard';
         if (page === 'managed-apis' && document.getElementById('nav-managed-apis')?.classList.contains('hidden')) page = 'dashboard';
@@ -797,6 +798,7 @@
                 loadScheduledBackup();
                 startAdminDashboard();
                 break;
+            case "admin-storage": loadStorage(); break;
             case "admin-users":
                 loadAdminUsers();
                 break;
@@ -4385,5 +4387,84 @@ function formatTime(iso) {
     // 每秒更新一次时钟
     _updateClock();
     setInterval(_updateClock, 1000);
+    const nasForm = $('#nas-form');
+    const nasResult = $('#nas-result');
+    function nasProtocol() {
+        const smb = nasForm.elements.protocol.value === 'smb';
+        $('#nas-transport-warning').hidden = !smb || location.protocol === 'https:';
+        for (const field of ['username','password']) {
+            const input = nasForm.elements[field];
+            input.disabled = !smb;
+            input.required = !input.disabled;
+            if (input.disabled) input.value = '';
+        }
+    }
+    nasForm.elements.app_id.onchange = () => { nasForm.elements.password.value = ""; };
+    async function loadStorage() {
+        nasForm.elements.password.value = "";
+        if (state.user?.role !== 'admin') return;
+        const owner = state.user;
+        try {
+            const data = await api('GET','/admin/storage');
+            if (state.user !== owner || state.currentPage !== 'admin-storage') return;
+            const select = nasForm.elements.app_id;
+            const chosen = select.value;
+            select.replaceChildren(...data.apps.map(id => new Option(id,id)));
+            if (data.apps.includes(chosen)) select.value = chosen;
+            const rows = $('#nas-rows');
+            rows.replaceChildren();
+            for (const item of data.items) {
+                const tr = rows.insertRow();
+                for (const value of [item.app_id,item.protocol.toUpperCase()+' · '+item.host+'/'+item.share,
+                    item.readonly?'只读':'读写',item.mounted?'已挂载':item.enabled?'等待重连':'已卸载']) {
+                    tr.insertCell().textContent = value;
+                }
+                const cell = tr.insertCell();
+                function button(label, run) {
+                    const b = document.createElement('button');
+                    b.className = 'btn';
+                    b.textContent = label;
+                    b.onclick = run;
+                    cell.append(b);
+                }
+                if (!item.mounted && !item.enabled) button('编辑', () => {
+                    for (const k of ['app_id','host','share','username','protocol']) nasForm.elements[k].value = item[k];
+                    nasForm.elements.password.value = '';
+                    nasForm.elements.readonly.checked = item.readonly;
+                    nasProtocol();
+                });
+                for (const [action,label] of Object.entries({mount:'挂载',check:'检测容量',unmount:'卸载',delete:'删除'})) {
+                    if ((action==='mount' && item.mounted) || (action==='check' && !item.mounted)) continue;
+                    button(label, () => {
+                        if (action==='check' || confirm('确认'+label+' '+item.app_id+' 的 NAS 配置？'))
+                            changeStorage({action,app_id:item.app_id});
+                    });
+                }
+            }
+            if (!data.apps.length) nasResult.textContent = '暂无可分配的 Bubblewrap Python 应用';
+        } catch (e) { nasResult.textContent = e.message; }
+    }
+    async function changeStorage(data) {
+        if (nasForm.dataset.busy) return;
+        nasForm.dataset.busy = '1';
+        nasResult.textContent = '正在处理…';
+        try { nasResult.textContent = (await api('POST','/admin/storage',data)).message; }
+        catch (e) { nasResult.textContent = e.message; }
+        finally { delete nasForm.dataset.busy; await loadStorage(); }
+    }
+    nasForm.elements.protocol.onchange = nasProtocol;
+    nasForm.onsubmit = event => {
+        event.preventDefault();
+        if (nasForm.elements.protocol.value === 'smb' && location.protocol !== 'https:') {
+            nasResult.textContent = '请通过 HTTPS 管理入口设置 SMB 凭据';
+            return;
+        }
+        const data = Object.fromEntries(new FormData(nasForm));
+        if (!confirm('保存 '+data.app_id+' 的 NAS 配置？挂载前该应用将无法启动。')) return;
+        nasForm.elements.password.value = '';
+        changeStorage({...data,action:'save',readonly:nasForm.elements.readonly.checked});
+    };
+    $('#nas-refresh').onclick = loadStorage;
+    nasProtocol();
     init();
 })();

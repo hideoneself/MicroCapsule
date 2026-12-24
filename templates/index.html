@@ -40,6 +40,7 @@
                         <a class="nav-item nav-child" data-page="admin-dashboard" href="#">
                             <span class="nav-icon">📊</span> <span>管理仪表盘</span>
                         </a>
+                        <a class="nav-item nav-child" data-page="admin-storage" href="#"><span class="nav-icon">▤</span> <span>存储管理</span></a>
                         <a class="nav-item nav-child" data-page="admin-users" href="#">
                             <span class="nav-icon">👤</span> <span>用户管理</span>
                         </a>
@@ -274,6 +275,29 @@
             </section>
 
             <!-- ===================== 系统管理 ===================== -->
+            <section class="page" id="page-admin-storage">
+                <div class="page-header"><div><h1>存储管理</h1>
+                    <p class="page-desc">为 Python 微应用分配 NAS 专属目录。修改前请停止应用，保存后点击挂载。</p></div>
+                    <button class="btn" id="nas-refresh">刷新状态</button>
+                </div>
+                <div class="admin-section">
+                    <form id="nas-form" class="admin-users-toolbar" autocomplete="off">
+                        <label class="form-group">微应用<select name="app_id" required></select></label>
+                        <label class="form-group">协议<select name="protocol"><option value="nfs">NFS 4</option><option value="smb">SMB 3</option></select></label>
+                        <label class="form-group">局域网 IPv4<input name="host" placeholder="192.168.1.100" required></label>
+                        <label class="form-group">共享名或导出路径<input name="share" placeholder="Downloads" required></label>
+                        <label class="form-group">SMB 用户名<input name="username" required></label>
+                        <label class="form-group">SMB 密码<input name="password" type="password" autocomplete="new-password" required></label>
+                        <label><input type="checkbox" name="readonly">只读</label>
+                        <button class="btn btn-primary">保存配置</button>
+                    </form>
+                    <p id="nas-transport-warning" class="page-desc" hidden>SMB 密码只能通过 HTTPS 提交；请先配置可信的 HTTPS 管理入口。</p>
+                    <p id="nas-result" role="status"></p>
+                    <table class="data-table"><thead><tr><th>应用</th><th>共享位置</th><th>权限</th><th>挂载状态</th><th>操作</th></tr></thead>
+                        <tbody id="nas-rows"></tbody></table>
+                    <p class="page-desc">挂载成功后自动重连。卸载会暂停自动重连。删除配置不会删除 NAS 文件，应用下次启动恢复本地模式。</p>
+                </div>
+            </section>
             <section class="page" id="page-admin-users">
                 <div class="page-header admin-page-heading">
                     <div><h1>用户管理</h1><p class="page-desc">查找账号、调整角色与应用权限，管理登录设备</p></div>

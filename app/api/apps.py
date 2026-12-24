@@ -17,6 +17,7 @@ from app.database import get_db
 from app.config import settings
 from app.models.user import User
 from app.models.app import MicroApp, AppUploadRecord, AppAccessGrant
+from app.models.nas import Nas
 from app.services.app_access import (require_access, require_manage, can_manage, visible_apps,
                                      gateway_origin, issue_ticket, checked_user, lock_permission_apps)
 from app.services.auth import get_current_user, check_permission, require_password_changed
@@ -315,6 +316,8 @@ def _lifecycle_action(app_id, db, user, action):
             elif action == 'restart':
                 restart_app_runtime(app, db)
             else:
+                if db.query(Nas.key).filter_by(app_id=app_id).first():
+                    raise HTTPException(409, '请先在存储管理中卸载并删除 NAS 配置')
                 remove_app_runtime(app, db)
                 db.delete(app)
                 db.commit()

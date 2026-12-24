@@ -589,6 +589,9 @@ class MicroAppSandbox:
         try:
             wrapped = build_command(command, self.app_dir, share_net=share_net,
                                     port=self.app.port or 5000)
+            if not preparing:
+                from app.services.nas import inject
+                inject(wrapped, self.app_id)
         except ValueError as error:
             raise SandboxError(str(error)) from error
         from app.services.operations import cpu_budget

@@ -128,7 +128,8 @@ async def lifespan(app: FastAPI):
     from app.services.operations import STOPPING
     STOPPING.clear()
     import threading
-    recovery = threading.Thread(target=_start_all_apps, daemon=True, name='app-recovery')
+    from app.services.nas import recover
+    recovery = threading.Thread(target=recover, args=(_start_all_apps, STOPPING), daemon=True, name='nas-recovery')
     recovery.start()
 
     from app.api.reports import interrupt_reports
@@ -420,6 +421,8 @@ gateway.add_middleware(DeploymentCandidateMiddleware)
 app.include_router(auth_router)
 app.include_router(apps_router)
 app.include_router(admin_router)
+from app.api.nas import router as nas_router
+app.include_router(nas_router)
 app.include_router(managed_api_router)
 app.include_router(tasks_router)
 app.include_router(reports_router)

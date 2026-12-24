@@ -1,0 +1,20 @@
+# NAS 存储管理（Ubuntu 24.04 原生部署）
+
+适用于 Bubblewrap Python 微应用；OCI 和 Docker 微应用暂不支持。平台仅在管理员页面管理 NAS，每个应用独立配置，启动后从 `/storage`（环境变量 `MICROAPP_STORAGE_PATH`）访问专属目录。原应用文件不会自动迁移。
+
+## 部署
+
+1. 先备份 PostgreSQL、平台配置和应用目录，在测试机安装 `cifs-utils`、`nfs-common`、`polkitd`。离线环境需提前准备这些系统包及依赖。
+2. 使用平台现有的签名升级流程安装包含 Alembic 020 的代码包，确认 `/healthz` 和数据库迁移成功。
+3. 从已验证且 root 拥有的当前发布目录运行 `sudo bash /opt/microcapsule/current/deploy/nas/setup.sh`。脚本只在首次安装时写入 root 挂载辅助程序、一次性 systemd 单元、polkit 规则和 tmpfiles 配置；不会从用户可写的源码目录执行。
+4. NFS 可使用现有 HTTP 管理入口。**设置 SMB 凭据必须使用 HTTPS 管理入口**；后端也会拒绝通过 HTTP 提交 SMB 密码。平台数据库保存加密后的密码，密钥来自现有 `secret_key`，不得随意更换。不要把 NAS 账号交给微应用。
+
+## 使用和限制
+
+在「系统管理 → 存储管理」选择已停止的 Python 微应用，配置 NFS 4 或 SMB 3 共享及只读选项。保存后点击挂载，确认状态再启动应用。只读模式需预先建立该应用专属目录。卸载前停止应用；卸载会停止自动重连。删除配置不会删除 NAS 文件。删除微应用前必须先卸载并删除其 NAS 配置。
+
+挂载目录固定在 `/mnt/microcapsule/<配置编号>`，向微应用只暴露专属子目录。NAS 失联时内核仍可能保留挂载记录，尤其 NFS hard I/O 可能阻塞；状态栏的“已挂载”并不等于远端可读写。每 60 秒重试缺失的挂载，失败日志见 `journalctl -u microcapsule-nas-action.service`。
+
+## 回退
+
+先停止使用 NAS 的应用，卸载并删除配置，确认 `/mnt/microcapsule` 下没有挂载，再按平台签名回滚流程恢复代码。只有在没有剩余 NAS 挂载时，才可删除本功能创建的 systemd 单元、polkit 规则、tmpfiles 配置和 `/usr/local/lib/microcapsule-nas` 辅助程序。保留 PostgreSQL 中的 NAS 表和 NAS 上的文件，以免丢失数据。

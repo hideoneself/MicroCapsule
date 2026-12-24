@@ -2,7 +2,7 @@
 
 [下载 1.8.8 PostgreSQL 19 Web 向导离线安装包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.8-pg19) · [安装说明](docs/postgresql19.md) · [1.8.4 代码升级包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.8.4)
 
-当前源码版本为 1.8.8。全新离线安装可使用上面的 PostgreSQL 19 Web 向导完整安装包；已有平台请使用平台升级功能，不能用完整安装包覆盖。
+当前源码版本为 1.8.9。上方 1.8.8 完整包仍供全新安装；已有平台请使用签名升级包，不能用完整安装包覆盖。
 
 适用于全新 Ubuntu Server 24.04 amd64。请下载 Release 附件，源码压缩包不含系统依赖。已有 SQLite 实例请勿直接覆盖安装。
 
@@ -237,3 +237,7 @@ sudo systemctl start microcapsule.service
 默认策略为：账号连续失败 5 次锁定 15 分钟、同一 IP 每分钟最多 10 次登录、会话最长 12 小时、空闲 30 分钟失效、活动时间最多每 60 秒写入一次。管理员可在用户管理页的“登录与会话安全”控制台调整九项策略；对应 API 为 `GET/PUT /api/admin/security-policy`。配置以原子方式写入 `config.ini` 的 `[security]`，无效或损坏配置会拒绝保存或拒绝启动，不会静默降低安全强度。
 
 若账号被锁定，应等待锁定期结束，或由管理员核对来源 IP 和审计日志后调整策略。若需立即中止访问，可在用户管理中强制退出全部会话；重置密码后应通过安全渠道一次性传递新密码。配置文件写入失败时策略不会部分生效；修复文件权限或内容后重启服务，并通过管理页重新读取确认。历史会话及登录限流记录按保留期分批清理，仍有效的会话不会被维护任务删除。
+
+## NAS 存储管理
+
+原生 Ubuntu 部署可选启用 SMB 3 和 NFS 4。参见[安装与回退步骤](deploy/nas/README.md)。

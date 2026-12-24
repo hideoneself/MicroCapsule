@@ -1,0 +1,118 @@
+import logging
+import subprocess
+import uuid
+from fastapi import APIRouter, Depends, HTTPException, Request
+from app.api.admin import require_permission, require_password_changed
+from app.config import settings
+from app.database import SessionLocal
+from app.models.app import MicroApp
+from app.models.nas import Nas
+from app.services.nas import cipher, lock, operate, storage_dir
+from app.services.nas_policy import mounted, validate
+from app.services.docker_python_runtime import uses_docker_python
+from app.services.operations import app_operation_lock
+
+router = APIRouter(prefix='/api/admin/storage',dependencies=[Depends(require_password_changed)])
+admin = require_permission('system_admin')
+audit = logging.getLogger('microcapsule.audit')
+
+
+@router.get('')
+def listing(user=Depends(admin)):
+    if user.role != "admin":
+        raise HTTPException(403,"仅限管理员")
+    if settings.docker_enabled:
+        raise HTTPException(409,"Docker 模式暂不支持 NAS 管理")
+    with SessionLocal() as db:
+        apps = [a.app_id for a in db.query(MicroApp).filter_by(runtime_type='python')
+                if not uses_docker_python(a)]
+        items = []
+        for row in db.query(Nas):
+            d = row.public()
+            try:
+                d['mounted'] = mounted(d)
+            except ValueError:
+                d['mounted'] = False
+            items.append(d)
+        return dict(apps=apps,items=items)
+
+
+@router.post('')
+def change(body: dict, request: Request, user=Depends(admin)):
+    if user.role != "admin" or settings.docker_enabled:
+        raise HTTPException(403,"当前账号或部署模式不支持此操作")
+    action = body.get('action')
+    if not isinstance(action, str) or action not in ('save','mount','unmount','delete','check'):
+        raise HTTPException(400,'未知操作')
+    result = 'failure'
+    key = '-'
+    try:
+        if not isinstance(body.get("app_id"), str):
+            raise HTTPException(400,"无效应用")
+        with app_operation_lock(body["app_id"]), lock, SessionLocal() as db:
+            app = db.query(MicroApp).filter_by(app_id=body.get('app_id')).first()
+            if not app:
+                raise HTTPException(404,'应用不存在')
+            row = db.query(Nas).filter_by(app_id=app.app_id).first()
+            if action != 'check' and app.status not in ('stopped','error'):
+                raise HTTPException(409,'请先停止应用')
+            if action == 'save':
+                if app.runtime_type != 'python' or uses_docker_python(app):
+                    raise HTTPException(400,'仅支持 Bubblewrap Python 应用')
+                if row and (row.enabled or mounted(row.public())):
+                    raise HTTPException(409,'请先卸载再修改')
+                if not row:
+                    row = Nas(key=uuid.uuid4().hex,app_id=app.app_id)
+                    db.add(row)
+                if body.get('protocol') == 'smb' and request.url.scheme != 'https':
+                    raise HTTPException(403, 'SMB 凭据只能通过 HTTPS 设置')
+                row.protocol = body['protocol']
+                row.host = body['host']
+                row.share = body['share']
+                row.username = body.get('username','') if row.protocol=='smb' else ''
+                pw = body.get('password','') if row.protocol=='smb' else ''
+                validate(dict(row.public(),password=pw))
+                row.secret = cipher().encrypt(pw.encode()).decode() if pw else ''
+                row.readonly = body.get('readonly') is True
+                row.enabled = False
+                db.commit()
+            if not row:
+                raise HTTPException(404,'未配置存储')
+            key = row.key
+            message = '操作完成'
+            if action == 'mount':
+                was_mounted = mounted(row.public())
+                row.enabled = True
+                db.commit()
+                try:
+                    operate(row,action)
+                    storage_dir(row)
+                except Exception:
+                    row.enabled = False
+                    db.commit()
+                    if not was_mounted:
+                        operate(row,"unmount")
+                    raise
+            elif action in ('delete','unmount'):
+                row.enabled = False
+                db.commit()
+                operate(row,'unmount')
+                if action == 'delete':
+                    db.delete(row)
+                    db.commit()
+            elif action == 'check':
+                path = storage_dir(row)
+                usage = subprocess.check_output(['/usr/bin/df','-B1','--output=size,avail',str(path)],
+                                                timeout=6,text=True)
+                total,free = map(int,usage.splitlines()[-1].split())
+                message = f'总容量 {total/2**30:.1f} GiB，可用 {free/2**30:.1f} GiB'
+            result = 'success'
+            return {'message':message}
+    except HTTPException:
+        raise
+    except (KeyError,TypeError,ValueError):
+        raise HTTPException(400,'检查地址、共享路径、凭据及专属目录权限')
+    except Exception:
+        raise HTTPException(503,'操作失败，请检查系统组件、NAS 网络和授权')
+    finally:
+        audit.info('actor=%s action=nas_%s key=%s result=%s',user.id,action,key,result)
