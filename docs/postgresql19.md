@@ -1,4 +1,4 @@
-# 微舱 1.9.2 · PostgreSQL 19 Web 向导离线安装
+# 微舱 1.9.3 · PostgreSQL 19 Web 向导离线安装
 
 适用于全新 Ubuntu Server 24.04 amd64、systemd、Python 3.12 和 OpenSSL 3。安装前创建虚拟机快照，保持 AppArmor 启用。安装器创建 19/main 集群、micro 普通数据库角色及 microcapsule 数据库，通过本机 Unix socket 和 peer 认证连接。默认端口 5432。
 
@@ -6,13 +6,13 @@
 
 ## 下载与校验
 
-从 [GitHub Release](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.9.2-pg19) 下载 tar.gz、同名 .sha256、.sig 和 prod-1.pub，放入同一目录。请通过可信渠道核对 prod-1.pub 的 SHA256 为
+从 [GitHub Release](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.9.3-pg19) 下载 tar.gz、同名 .sha256、.sig 和 prod-1.pub，放入同一目录。请通过可信渠道核对 prod-1.pub 的 SHA256 为
 `fc2142e7295d4bc1e2855067328d3a70549e1b7672e373748d32e4188e1a014d`。
 
 在该目录执行下列命令。任何校验失败时停止安装。
 
 ```bash
-name=MicroCapsule-1.9.2-PG19-Ubuntu24.04-amd64-20261224
+name=MicroCapsule-1.9.3-PG19-Ubuntu24.04-amd64-20261224
 sha256sum prod-1.pub
 sha256sum -c "$name.tar.gz.sha256"
 (printf '302a300506032b6570032100' | python3 -c 'import sys;sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))'; base64 -d prod-1.pub) > prod-1.der
@@ -50,13 +50,7 @@ sudo cat /etc/microcapsule/db-admin-credentials
 
 ## 可选 NAS 存储
 
-完整包包含 SMB 3、NFS 4 和 polkitd 的离线系统包。平台安装成功后，再从已验证的当前发布目录运行：
-
-```bash
-sudo bash /opt/microcapsule/current/deploy/nas/setup.sh
-```
-
-然后在「系统管理 → 存储管理」配置微应用的 NAS 共享。挂载前先停止对应微应用；保存并挂载成功后再启动。详见 [NAS 存储管理说明](../deploy/nas/README.md)。
+完整包包含 SMB 3、NFS 4 和 polkitd 的离线系统包；首次安装平台时会自动安装 NAS 挂载辅助服务。然后在「系统管理 → 存储管理」配置微应用的 NAS 共享。挂载前先停止对应微应用；保存并挂载成功后再启动。详见 [NAS 存储管理说明](../deploy/nas/README.md)。
 
 如果启用数据库远程访问，将允许来源设置为实际使用 Navicat 的电脑 IP，或明确需要的 CIDR 网段。单个 IPv4 地址会转换为 `/32`、单个 IPv6 地址会转换为 `/128`；网段范围 IPv4 最宽 `/16`、IPv6 最宽 `/64`，不接受全网开放。安装器只允许该范围通过 PostgreSQL SSL 连接 `microcapsule` 数据库。安装后用 `sudo cat /etc/microcapsule/db-admin-credentials` 查看连接信息；该文件仅 root 可读。Navicat 填写服务器 IP、端口 `5432`、数据库 `microcapsule`、向导设置的数据库账号及密码，SSL 模式设为 `require`。数据库账号拥有平台数据库角色 `micro` 的权限，不是 PostgreSQL 超级用户。若服务器有额外防火墙，还需只向指定来源开放 TCP 5432。关闭远程访问时账号仍会创建，但 PostgreSQL 只监听本机。
 
@@ -72,4 +66,4 @@ sudo -u micro pg_dump -Fc microcapsule > "$dump" && pg_restore -f /dev/null "$du
 
 ## 已验证范围
 
-1.8.5 完整安装包曾在空白 Ubuntu 24.04 amd64 虚拟机上通过断网 Web 向导、数据库远程认证与重启验收。1.9.2 已在断网测试机上通过系统包的空状态、无下载 APT 依赖模拟，以及平台包签名和文件清单验证；本版完整安装仍需在空白虚拟机上完成端到端验收。
+1.9.2 完整安装包已在空白 Ubuntu 24.04 amd64 虚拟机 `10.10.10.157` 上通过断网 Web 向导安装、平台健康检查、管理员登录和数据库迁移验收；NAS 辅助服务在安装后手动补装并成功挂载 SMB 共享。1.9.3 将辅助服务接入首次安装流程，尚未在恢复空白状态的虚拟机上重新验收完整安装。

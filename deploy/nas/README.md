@@ -6,7 +6,7 @@
 
 1. 先备份 PostgreSQL、平台配置和应用目录，在测试机安装 `cifs-utils`、`nfs-common`、`polkitd`。离线环境需提前准备这些系统包及依赖。
 2. 使用平台现有的签名升级流程安装包含 Alembic 020 的代码包，确认 `/healthz` 和数据库迁移成功。
-3. 从已验证且 root 拥有的当前发布目录运行 `sudo bash /opt/microcapsule/current/deploy/nas/setup.sh`。脚本只在首次安装时写入 root 挂载辅助程序、一次性 systemd 单元、polkit 规则和 tmpfiles 配置；不会从用户可写的源码目录执行。
+3. 首次安装平台时，安装器自动从已验证且 root 拥有的当前发布目录运行 NAS 辅助服务安装脚本，写入 root 挂载辅助程序、一次性 systemd 单元、polkit 规则和 tmpfiles 配置。升级时会检查已有组件是否完整。旧版首次启用 NAS 可手动运行 `sudo bash /opt/microcapsule/current/deploy/nas/setup.sh`。
 4. NFS 可使用现有 HTTP 管理入口。设置 SMB 凭据可通过 HTTPS，或使用私有 IP 地址在局域网内直连平台的 HTTP 入口；后者传输未加密，只适合可信局域网。后端会核对客户端和平台访问地址均为私有地址。平台数据库保存加密后的密码，密钥来自现有 `secret_key`，不得随意更换。不要把 NAS 账号交给微应用。
 
 ## 使用和限制

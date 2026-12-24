@@ -346,12 +346,21 @@ NEW_RELEASE=""
 NEW_POINTER=0
 CREATED_STORE=""
 BACKUP_DATABASE=""
+NAS_HELPER_CREATED=0
 
 finish() {
     local code=$?
     trap - EXIT
     set +e
     if [ "$code" != 0 ]; then
+        if [ "$NAS_HELPER_CREATED" = 1 ]; then
+            rm -f /usr/local/lib/microcapsule-nas/mount.py \
+                /usr/local/lib/microcapsule-nas/nas_policy.py \
+                /etc/systemd/system/microcapsule-nas-action.service \
+                /etc/polkit-1/rules.d/49-microcapsule-nas.rules \
+                /etc/tmpfiles.d/microcapsule-nas.conf
+            systemctl daemon-reload
+        fi
         if [ "$UPDATER_ENABLE_ATTEMPTED" = 1 ]; then
             systemctl disable --now microcapsule-updater.path microcapsule-updater.timer
         fi
@@ -790,6 +799,19 @@ fi
 PLATFORM_UNIT_REPLACED=1
 install -o root -g root -m 0644 "$STAGE/microcapsule.service" "$UNIT"
 systemctl daemon-reload
+if [ -f "$NEW_RELEASE/deploy/nas/setup.sh" ]; then
+    if [ ! -e /usr/local/lib/microcapsule-nas/mount.py ]; then
+        bash "$NEW_RELEASE/deploy/nas/setup.sh"
+        NAS_HELPER_CREATED=1
+    else
+        for target in /usr/local/lib/microcapsule-nas/nas_policy.py \
+            /etc/systemd/system/microcapsule-nas-action.service \
+            /etc/polkit-1/rules.d/49-microcapsule-nas.rules \
+            /etc/tmpfiles.d/microcapsule-nas.conf; do
+            [ -f "$target" ] || fail "Incomplete NAS helper installation: $target"
+        done
+    fi
+fi
 NEW_PLATFORM_STARTED=1
 systemctl enable "$SERVICE_NAME"
 systemctl start "$SERVICE_NAME"
