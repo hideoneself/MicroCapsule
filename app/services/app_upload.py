@@ -158,6 +158,15 @@ def _replace(zip_path, metadata, runtime_type, db, user, upload_size, safe_filen
                 (temporary / 'config.json').write_text(json.dumps(config, ensure_ascii=False), encoding='utf-8')
             else:
                 MicroAppSandbox.extract_app(str(zip_path), str(temporary))
+            initial_runtime_config = {}
+            if runtime_type == 'python':
+                from app.services.runtime_config_file import read_runtime_config
+                try:
+                    initial_runtime_config = read_runtime_config(str(temporary))
+                except FileNotFoundError:
+                    pass
+                except (OSError, ValueError):
+                    raise HTTPException(400, '应用包中的 runtime_config.json 无法读取或格式无效') from None
             findings = scan_directory(str(temporary)) if settings.static_scan_enabled and runtime_type == 'python' else []
             high = [finding for finding in findings if finding.get('severity') == 'HIGH']
             if high:
@@ -183,7 +192,8 @@ def _replace(zip_path, metadata, runtime_type, db, user, upload_size, safe_filen
                 for key, value in metadata.items():
                     setattr(candidate, key, value)
             else:
-                candidate = MicroApp(**metadata, owner_id=user.id)
+                candidate = MicroApp(**metadata, owner_id=user.id,
+                                     runtime_config=json.dumps(initial_runtime_config, ensure_ascii=False))
                 db.add(candidate)
             candidate.storage_path = str(final)
             candidate.status = 'stopped'
