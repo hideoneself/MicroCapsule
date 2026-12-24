@@ -87,9 +87,9 @@ def change(body: dict, request: Request, user=Depends(admin)):
                 row.share = body['share']
                 row.username = body.get('username','') if row.protocol=='smb' else ''
                 pw = body.get('password','') if row.protocol=='smb' else ''
+                row.readonly = body.get('readonly') is True
                 validate(dict(row.public(),password=pw))
                 row.secret = cipher().encrypt(pw.encode()).decode() if pw else ''
-                row.readonly = body.get('readonly') is True
                 row.enabled = False
                 db.commit()
             if not row:
