@@ -4389,9 +4389,22 @@ function formatTime(iso) {
     setInterval(_updateClock, 1000);
     const nasForm = $('#nas-form');
     const nasResult = $('#nas-result');
+    function nasPrivateHttp() {
+        if (location.protocol !== 'http:') return false;
+        const parts = location.hostname.split('.').map(Number);
+        if (parts.length !== 4 || parts.some((part, index) =>
+            !/^\d{1,3}$/.test(location.hostname.split('.')[index]) || part > 255)) return false;
+        return parts[0] === 10 || parts[0] === 127 ||
+            (parts[0] === 192 && parts[1] === 168) ||
+            (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31);
+    }
     function nasProtocol() {
         const smb = nasForm.elements.protocol.value === 'smb';
-        $('#nas-transport-warning').hidden = !smb || location.protocol === 'https:';
+        const warning = $('#nas-transport-warning');
+        warning.hidden = !smb || location.protocol === 'https:';
+        if (!warning.hidden) warning.textContent = nasPrivateHttp()
+            ? '当前通过局域网 HTTP 提交，SMB 密码在传输中未加密。请仅在可信局域网操作。'
+            : 'SMB 密码需要通过 HTTPS 或私有地址局域网直连提交。';
         for (const field of ['username','password']) {
             const input = nasForm.elements[field];
             input.disabled = !smb;
@@ -4455,8 +4468,8 @@ function formatTime(iso) {
     nasForm.elements.protocol.onchange = nasProtocol;
     nasForm.onsubmit = event => {
         event.preventDefault();
-        if (nasForm.elements.protocol.value === 'smb' && location.protocol !== 'https:') {
-            nasResult.textContent = '请通过 HTTPS 管理入口设置 SMB 凭据';
+        if (nasForm.elements.protocol.value === 'smb' && location.protocol !== 'https:' && !nasPrivateHttp()) {
+            nasResult.textContent = '请通过 HTTPS 或私有地址局域网直连设置 SMB 凭据';
             return;
         }
         const data = Object.fromEntries(new FormData(nasForm));

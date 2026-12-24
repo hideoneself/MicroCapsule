@@ -430,7 +430,7 @@ LOCK="$STATE_DIR/updater.lock"
 exec 9<>"$LOCK"
 flock -n 9 || fail 'Another installer or updater is running.'
 root_directory "$UPDATER_VAR/jobs" root "$PLATFORM_GROUP" 0770
-root_directory /etc/microcapsule root root 0755
+root_directory /etc/microcapsule root root 0711
 root_directory "$TRUST_DIR" root root 0755
 
 [ ! -L "$INSTALL_DIR" ] || fail 'Installation root must be a physical directory.'
@@ -611,7 +611,7 @@ if [ "$PG19" = 1 ]; then
     printf "SET standard_conforming_strings = on;\nCREATE ROLE \"%s\" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '%s';\nGRANT micro TO \"%s\";\n" "$DB_ADMIN_USERNAME" "$DB_ADMIN_PASSWORD_SQL" "$DB_ADMIN_USERNAME" |
         pg_admin psql -Xw -v ON_ERROR_STOP=1 -d postgres >/dev/null
     unset DB_ADMIN_PASSWORD_SQL
-    install -d -o root -g root -m 0700 /etc/microcapsule
+    install -d -o root -g root -m 0711 /etc/microcapsule
     (umask 077; printf 'Host: server IP\nPort: 5432\nDatabase: microcapsule\nUsername: %s\nPassword: %s\nRemote access: %s\nAllowed client range: %s\nSSL mode: require\n' "$DB_ADMIN_USERNAME" "$DB_ADMIN_PASSWORD" "$DB_REMOTE" "$DB_ADMIN_CLIENT" > "$DB_ADMIN_CREDENTIALS")
     chmod 0600 "$DB_ADMIN_CREDENTIALS"
     unset DB_ADMIN_PASSWORD

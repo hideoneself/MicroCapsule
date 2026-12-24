@@ -1,4 +1,5 @@
 import logging
+import ipaddress
 import subprocess
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -15,6 +16,21 @@ from app.services.operations import app_operation_lock
 router = APIRouter(prefix='/api/admin/storage',dependencies=[Depends(require_password_changed)])
 admin = require_permission('system_admin')
 audit = logging.getLogger('microcapsule.audit')
+_LAN_NETWORKS = tuple(ipaddress.ip_network(cidr) for cidr in (
+    '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8',
+))
+
+
+def _private_http_request(request: Request) -> bool:
+    """Allow direct HTTP management only between private IP addresses."""
+    try:
+        client = ipaddress.ip_address(request.client.host)
+        destination = ipaddress.ip_address(request.url.hostname)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return all(isinstance(address, ipaddress.IPv4Address) and
+               any(address in network for network in _LAN_NETWORKS)
+               for address in (client, destination))
 
 
 @router.get('')
@@ -64,8 +80,8 @@ def change(body: dict, request: Request, user=Depends(admin)):
                 if not row:
                     row = Nas(key=uuid.uuid4().hex,app_id=app.app_id)
                     db.add(row)
-                if body.get('protocol') == 'smb' and request.url.scheme != 'https':
-                    raise HTTPException(403, 'SMB 凭据只能通过 HTTPS 设置')
+                if body.get('protocol') == 'smb' and request.url.scheme != 'https' and not _private_http_request(request):
+                    raise HTTPException(403, 'SMB 凭据只能通过 HTTPS 或私有地址局域网直连设置')
                 row.protocol = body['protocol']
                 row.host = body['host']
                 row.share = body['share']
