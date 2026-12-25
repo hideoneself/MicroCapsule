@@ -277,7 +277,7 @@
             <!-- ===================== 系统管理 ===================== -->
             <section class="page" id="page-admin-storage">
                 <div class="page-header"><div><h1>存储管理</h1>
-                    <p class="page-desc">为 Python 微应用分配 NAS 专属目录。修改前请停止应用，保存后点击挂载。</p></div>
+                    <p class="page-desc">为 Python 微应用分配 NAS 专属目录。修改前请停止应用，保存配置后会自动挂载。</p></div>
                     <button class="btn" id="nas-refresh">刷新状态</button>
                 </div>
                 <div class="admin-section">
@@ -289,7 +289,7 @@
                         <label class="form-group">SMB 用户名<input name="username" required></label>
                         <label class="form-group">SMB 密码<input name="password" type="password" autocomplete="new-password" required></label>
                         <label><input type="checkbox" name="readonly">只读</label>
-                        <button class="btn btn-primary">保存配置</button>
+                        <button class="btn btn-primary">保存并挂载</button>
                     </form>
                     <p id="nas-transport-warning" class="page-desc" hidden></p>
                     <p id="nas-result" role="status"></p>

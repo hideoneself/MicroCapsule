@@ -62,6 +62,7 @@ def change(body: dict, request: Request, user=Depends(admin)):
         raise HTTPException(400,'未知操作')
     result = 'failure'
     key = '-'
+    saved = False
     try:
         if not isinstance(body.get("app_id"), str):
             raise HTTPException(400,"无效应用")
@@ -92,16 +93,17 @@ def change(body: dict, request: Request, user=Depends(admin)):
                 row.secret = cipher().encrypt(pw.encode()).decode() if pw else ''
                 row.enabled = False
                 db.commit()
+                saved = True
             if not row:
                 raise HTTPException(404,'未配置存储')
             key = row.key
-            message = '操作完成'
-            if action == 'mount':
+            message = '配置已保存并挂载' if action == 'save' else '操作完成'
+            if action in ('save','mount'):
                 was_mounted = mounted(row.public())
                 row.enabled = True
                 db.commit()
                 try:
-                    operate(row,action)
+                    operate(row,'mount')
                     storage_dir(row)
                 except Exception:
                     row.enabled = False
@@ -127,8 +129,12 @@ def change(body: dict, request: Request, user=Depends(admin)):
     except HTTPException:
         raise
     except (KeyError,TypeError,ValueError):
+        if action == 'save' and saved:
+            raise HTTPException(400,'配置已保存，但自动挂载失败；请检查共享路径、凭据及专属目录权限后重试挂载')
         raise HTTPException(400,'检查地址、共享路径、凭据及专属目录权限')
     except Exception:
+        if action == 'save' and saved:
+            raise HTTPException(503,'配置已保存，但自动挂载失败；请检查 NAS 网络、系统组件和授权后重试挂载')
         raise HTTPException(503,'操作失败，请检查系统组件、NAS 网络和授权')
     finally:
         audit.info('actor=%s action=nas_%s key=%s result=%s',user.id,action,key,result)
