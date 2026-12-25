@@ -2140,18 +2140,7 @@
                 if (isCurrent()) DOM.uploadProgressBar.style.width = `${pct}%`;
             }, {runtime_type:selectedRuntime});
             if (!isCurrent() || uploadFile !== file) return;
-            const assetInfo = selectedRuntime === 'python'
-                ? '\n模板目录：' + (preflight.templates ? '有' : '无') + '；静态目录：'
-                    + (preflight.static ? '有' : '无') + '；离线 wheel：' + preflight.wheels + ' 个'
-                : '';
-            const upgrade = preflight.existing_version
-                ? '\n当前版本：' + preflight.existing_version + '。更新时应用会停止。' : '';
-            if (!confirm('预检通过：' + preflight.name + ' v' + preflight.version + assetInfo + upgrade + '\n继续安装？')) {
-                DOM.uploadStatus.textContent = '预检通过，已取消安装';
-                DOM.uploadCancelBtn.classList.add('hidden');
-                return;
-            }
-            DOM.uploadStatus.textContent = "正在上传并准备运行环境...";
+            DOM.uploadStatus.textContent = `预检通过：${preflight.name} v${preflight.version}，正在上传并准备运行环境...`;
            const res = await apiUpload("/apps/upload", file, (pct) => {
                DOM.uploadProgressBar.style.width = `${pct}%`;
                 if (DOM.uploadPercent) DOM.uploadPercent.textContent = `${pct}%`;
