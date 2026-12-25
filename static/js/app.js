@@ -4473,7 +4473,6 @@ function formatTime(iso) {
             return;
         }
         const data = Object.fromEntries(new FormData(nasForm));
-        if (!confirm('保存并挂载 '+data.app_id+' 的 NAS 配置？请确认该应用已停止。')) return;
         nasForm.elements.password.value = '';
         changeStorage({...data,action:'save',readonly:nasForm.elements.readonly.checked});
     };
