@@ -28,7 +28,6 @@ def system_dependencies():
     for path in ('/usr/local/lib/microcapsule-nas/mount.py',
                  '/usr/local/lib/microcapsule-nas/nas_policy.py',
                  '/etc/systemd/system/microcapsule-nas-action.service',
-                 '/etc/polkit-1/rules.d/49-microcapsule-nas.rules',
                  '/etc/tmpfiles.d/microcapsule-nas.conf'):
         if not Path(path).is_file():
             missing.append(path)

@@ -33,6 +33,17 @@ class DB:
 
 
 class ReadinessTests(unittest.TestCase):
+    def test_dependency_check_avoids_root_only_polkit_directory(self):
+        def file_exists(path):
+            if '/etc/polkit-1/' in str(path):
+                raise PermissionError('root-only directory')
+            return True
+
+        with patch.object(nas.shutil, 'which', return_value='/usr/bin/tool'), \
+             patch.object(nas.Path, 'is_file', file_exists), \
+             patch.object(nas.Path, 'is_dir', return_value=True):
+            self.assertEqual(nas.system_dependencies(), [])
+
     def test_missing_wheels_and_disabled_nas_are_actionable(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / 'sample'
