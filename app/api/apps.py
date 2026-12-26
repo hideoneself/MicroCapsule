@@ -516,15 +516,17 @@ def update_app_policy(
     app_id: str, req: dict, db: Session = Depends(get_db),
     user: User = Depends(require_password_changed),
 ):
-    """Update stopped Python app limits without replacing code or persistent data."""
+    """Persist Python app policy; process limits apply on its next start."""
     app = _get_app_or_404(db, app_id)
     require_manage(db, user, app)
     from app.services.operations import serialized_app, validate_app_options
 
     @serialized_app
     def update(row, session):
-        if row.runtime_type != 'python' or row.status == 'running':
-            raise HTTPException(status_code=409, detail='请先停止 Python 应用再调整运行策略')
+        if row.runtime_type != 'python':
+            raise HTTPException(status_code=409, detail='仅 Python 应用支持调整运行策略')
+        if row.status == 'stopping':
+            raise HTTPException(status_code=409, detail='应用正在停止，请稍后重试')
         keys = {'execution_mode', 'health_path', 'network_mode', 'restart_limit',
                 'max_disk_mb', 'max_memory_mb', 'max_cpu_time_s'}
         if set(req) - keys:
@@ -537,7 +539,8 @@ def update_app_policy(
             raise HTTPException(status_code=400, detail=str(error))
         for key, value in values.items():
             setattr(row, key, value)
-        row.restart_count = 0
+        if row.status != 'running':
+            row.restart_count = 0
         row.updated_at = utcnow()
         session.commit()
         return {'message': '运行策略已更新，应用数据保持不变', 'app': _describe_app(session, user, row)}

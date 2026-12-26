@@ -26,7 +26,8 @@ function browser(saved = {}, clock = {now: Date.now()}, tabStorage = {}, navigat
             addEventListener(type,fn){(events[type] ||= []).push(fn);},
             fire(type,event={}){return Promise.all((events[type]||[]).map(fn=>fn({type,preventDefault(){},...event})));},
             querySelector(){return null;}, querySelectorAll(){return this.selects||[];}, setAttribute(k,v){this[k]=v;},
-            appendChild(el){this.children.push(el);}, remove(){}, focus(){}, close(){this.open=false;}, showModal(){this.open=true;},
+            appendChild(el){this.children.push(el);}, append(...els){this.children.push(...els);},
+            replaceChildren(...els){this.children=[...els];}, remove(){}, focus(){}, close(){this.open=false;}, showModal(){this.open=true;},
         };
     }
     function node(id) {if (!nodes.has(id)) nodes.set(id, element());return nodes.get(id);}
@@ -39,6 +40,8 @@ function browser(saved = {}, clock = {now: Date.now()}, tabStorage = {}, navigat
     for (const [form, fields] of Object.entries(forms)) {
         node(form).reset = () => fields.forEach(id => { node(id).value = id === 'cu-role' ? 'user' : ''; });
     }
+    node('nas-form').elements = Object.fromEntries(
+        ['app_id','protocol','host','share','username','password','readonly'].map(name => [name, element()]));
     for (const id of ['create-user-modal','change-password-modal','reset-password-modal']) node(id).classList.add('hidden');
     for (const filter of ['all','running','stopped','error']) tabs.push(Object.assign(element(),{dataset:{filter}}));
     const document = Object.assign(element(), {getElementById:node,createElement:element,
@@ -1294,7 +1297,7 @@ test('administrator dashboard refreshes at 15 seconds without overlapping and ab
 });
 
 
-test('app details expose only a one-off check for running services and a policy editor for stopped services', async () => {
+test('app details allow saving running service policy for its next start', async () => {
     const b = browser();
     await b.login('admin', 1);
     const app = {app_id:'demo', name:'Demo', status:'running', runtime_backend:'native',
@@ -1304,7 +1307,7 @@ test('app details expose only a one-off check for running services and a policy 
     b.request('/apps/demo/detail').reply(app);
     await tick();
     assert.equal(b.node('app-policy-panel').hidden, false);
-    assert.equal(b.node('btn-save-app-policy').disabled, true);
+    assert.equal(b.node('btn-save-app-policy').disabled, false);
     assert.equal(b.node('btn-check-app-health').disabled, false);
     const pending = b.node('btn-check-app-health').onclick();
     const check = b.request('/apps/demo/health-check');
@@ -1312,6 +1315,16 @@ test('app details expose only a one-off check for running services and a policy 
     check.reply({healthy:true, checked_at:'2026-12-08T14:00:00Z'});
     await pending;
     assert.match(b.node('app-policy-status').textContent,/检查通过/);
+
+    b.node('policy-restart-limit').value = '3';
+    const runningSave = b.node('app-policy-form').onsubmit({preventDefault(){}});
+    const runningRequest = b.request('/apps/demo/policy');
+    assert.equal(JSON.parse(runningRequest.options.body).restart_limit, 3);
+    runningRequest.reply({message:'saved'});
+    await tick();
+    b.request('/apps/demo/detail').reply({...app,restart_limit:3});
+    await runningSave;
+    assert.match(b.node('app-policy-status').textContent,/下次启动后生效/);
 
     b.window.navigate('detail',{appId:'demo'});
     b.request('/apps/demo/detail').reply({...app,status:'stopped'});

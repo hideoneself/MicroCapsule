@@ -1425,7 +1425,7 @@
             max_disk_mb: $('#policy-max-disk-mb'),
             max_cpu_time_s: $('#policy-max-cpu-time'),
         };
-        const locked = ['running', 'stopping'].includes(app.status);
+        const locked = app.status === 'stopping';
         const service = app.execution_mode === 'service';
         const form = $('#app-policy-form');
         const save = $('#btn-save-app-policy');
@@ -1436,8 +1436,10 @@
 
         $('#policy-cpu-field').hidden = service;
         $('#app-policy-hint').textContent = locked
-            ? '修改策略前请先停止微应用。立即检查只探测一次。'
-            : '自动重启上限为 0 时仅告警。保存后可重新启动应用。';
+            ? '应用正在停止，请等待状态更新后再保存。'
+            : app.status === 'running'
+                ? '可直接保存；内存和 CPU 限制在下次启动后生效。自动重启上限为 0 时仅告警。'
+                : '自动重启上限为 0 时仅告警。保存后可重新启动应用。';
         status.textContent = '';
         for (const [field, input] of Object.entries(fields)) {
             input.value = app[field] ?? '';
@@ -1458,7 +1460,9 @@
                 await api('PUT', path + '/policy', data);
                 if (!isCurrent()) return;
                 await loadDetail(app.app_id);
-                if (isCurrent()) status.textContent = '运行策略已保存';
+                if (isCurrent()) status.textContent = app.status === 'running'
+                    ? '运行策略已保存；内存和 CPU 限制将在下次启动后生效'
+                    : '运行策略已保存';
             } catch (error) {
                 if (isCurrent() && !detailFailed(isCurrent, error)) {
                     status.textContent = error.message;

@@ -160,14 +160,20 @@ class LifecycleRegressionTests(unittest.TestCase):
 
     def test_policy_update_does_not_replace_app_data(self):
         headers={'Authorization':'Bearer '+self.token}
+        self.app.restart_count=1; self.db.commit()
         response=self.client.put('/api/apps/demo/policy',headers=headers,json={'max_memory_mb':128})
-        self.assertEqual(response.status_code,409)
+        self.assertEqual(response.status_code,200)
+        self.db.refresh(self.app)
+        self.assertEqual(self.app.status,'running')
+        self.assertEqual(self.app.max_memory_mb,128)
+        self.assertEqual(self.app.restart_count,1)
         self.app.status='stopped'; self.db.commit()
         response=self.client.put('/api/apps/demo/policy',headers=headers,json={'max_memory_mb':128,'health_path':'/ready'})
         self.assertEqual(response.status_code,200)
         self.db.refresh(self.app)
         self.assertEqual(self.app.max_memory_mb,128)
         self.assertEqual(self.app.health_path,'/ready')
+        self.assertEqual(self.app.restart_count,0)
 
     def test_duplicate_start_preserves_existing_runtime(self):
         from app.services.app_lifecycle import start_app_runtime
