@@ -6,13 +6,13 @@
 
 ## 下载与校验
 
-从 [GitHub Release](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.10.0-pg19) 下载 tar.gz、同名 .sha256、.sig 和 prod-1.pub，放入同一目录。请通过可信渠道核对 prod-1.pub 的 SHA256 为
+从本版本的交付目录获取 tar.gz、同名 .sha256、.sig 和 prod-1.pub，放入同一目录。请通过可信渠道核对 prod-1.pub 的 SHA256 为
 `fc2142e7295d4bc1e2855067328d3a70549e1b7672e373748d32e4188e1a014d`。
 
 在该目录执行下列命令。任何校验失败时停止安装。
 
 ```bash
-name=MicroCapsule-1.10.0-PG19-Ubuntu24.04-amd64-20261226
+name=MicroCapsule-1.10.1-PG19-Ubuntu24.04-amd64-20261226
 sha256sum prod-1.pub
 sha256sum -c "$name.tar.gz.sha256"
 (printf '302a300506032b6570032100' | python3 -c 'import sys;sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))'; base64 -d prod-1.pub) > prod-1.der
