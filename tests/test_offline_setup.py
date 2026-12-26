@@ -23,6 +23,8 @@ def valid_config():
         "platform_port": 8080, "db_remote_enabled": True,
         "db_client_ip": "10.10.10.0/24", "db_username": "db_manager",
         "db_password": "long-database-password-123",
+        "db_mode": "local", "external_db_host": "", "external_db_port": 5432,
+        "external_db_name": "", "external_db_username": "", "external_db_password": "",
     }
 
 
@@ -46,6 +48,27 @@ def test_setup_validation_rejects_unsafe_values():
             pass
         else:
             raise AssertionError(f"accepted invalid {field}")
+
+
+def test_external_database_validation():
+    external = valid_config()
+    external.update(db_mode="external", db_remote_enabled=False, db_client_ip="",
+                    db_username="", db_password="", external_db_host="10.10.10.230",
+                    external_db_name="microcapsule", external_db_username="micro_app",
+                    external_db_password="external-secret")
+    assert validate_setup_config(external)["external_db_host"] == "10.10.10.230"
+    for changes in (
+        {"external_db_host": "localhost"}, {"external_db_host": "127.0.0.1"},
+        {"external_db_port": 0}, {"external_db_password": ""},
+        {"db_remote_enabled": True, "db_client_ip": "10.10.10.12"},
+    ):
+        candidate = {**external, **changes}
+        try:
+            validate_setup_config(candidate)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"accepted invalid external config: {changes}")
 
 
 def test_setup_file_requires_root_only_mode(tmp_path):

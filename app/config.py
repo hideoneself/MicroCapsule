@@ -62,7 +62,7 @@ def security_policy_values(target_settings):
 
 
 def _copy_config(parser):
-    copied = configparser.ConfigParser()
+    copied = configparser.ConfigParser(interpolation=None)
     for section in parser.sections():
         copied[section] = dict(parser.items(section, raw=True))
     return copied
@@ -263,7 +263,7 @@ class Settings:
             return
         self._initialized = True
 
-        self._config = configparser.ConfigParser()
+        self._config = configparser.ConfigParser(interpolation=None)
         config_file = config_path or os.environ.get("MICROCAPSULE_CONFIG_FILE") or os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.ini"
         )

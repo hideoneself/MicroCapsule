@@ -25,6 +25,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from postgresql_cli import pg_cli
+
 INSTALL = Path("/opt/microcapsule")
 BASE = Path("/var/lib/microcapsule-updater")
 BOOTSTRAP = Path("/usr/local/lib/microcapsule-updater")
@@ -104,14 +107,13 @@ def _worker(action):
             Path(temporary).unlink(missing_ok=True)
     elif action in ("inspect", "backup") and _configuration().get(
         "database", "connection", fallback=""
-    ) == "postgresql+psycopg:///microcapsule":
+    ).startswith("postgresql+psycopg:"):
         directory = "/usr/lib/postgresql/19/bin/"
+        connection = _configuration().get("database", "connection")
         query = ("SELECT version_num, pg_database_size(current_database()) "
                  "FROM alembic_version WHERE current_setting('server_version_num')::int / 10000 = 19")
-        result = subprocess.check_output(
-            [directory + "psql", "-XAtw", "-d", "microcapsule", "-c", query],
-            text=True, timeout=10,
-        ).strip()
+        command, env = pg_cli(connection, directory + "psql", "-XAtw", "-c", query)
+        result = subprocess.check_output(command, env=env, text=True, timeout=10).strip()
         head, size = result.split("|")
         if not head or int(size) > MAX_BACKUP:
             raise ValueError("invalid PostgreSQL revision or size")
@@ -119,8 +121,8 @@ def _worker(action):
             print(json.dumps({"size": int(size), "head": head,
                               "port": _configuration().getint("server", "port", fallback=8080)}))
         else:
-            subprocess.run([directory + "pg_dump", "-Fc", "-w", "microcapsule"],
-                           check=True, timeout=165)
+            command, env = pg_cli(connection, directory + "pg_dump", "-Fc", "-w")
+            subprocess.run(command, env=env, check=True, timeout=165)
     elif action == "inspect":
         path = _database_path()
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:

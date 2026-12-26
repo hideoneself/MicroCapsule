@@ -16,7 +16,7 @@ DB_ADMIN_CREDENTIALS=/etc/microcapsule/db-admin-credentials
 UNIT_DIR=/etc/systemd/system
 UNITS=(microcapsule-updater.service microcapsule-updater.path microcapsule-updater.timer)
 UPDATER_MODULES=(operations upgrades release_signing release_trust update_jobs update_engine)
-UPDATER_TOOLS=(updater healthcheck)
+UPDATER_TOOLS=(updater healthcheck postgresql_cli)
 PROFILE_SOURCE="$SCRIPT_DIR/deploy/apparmor/microcapsule"
 log() { printf '[INFO] %s\n' "$*"; }
 fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
@@ -177,7 +177,7 @@ def verify(package, public_file, key_id, stage):
     required = {
         "requirements.lock.txt", "app/main.py", "app/run.py", "config.ini.example",
         "alembic.ini", "deploy/apparmor/microcapsule", "tools/check_bubblewrap.py",
-        "tools/healthcheck.py", "tools/updater.py", "tools/offline_setup_config.py", "app/services/bubblewrap.py",
+        "tools/healthcheck.py", "tools/updater.py", "tools/postgresql_cli.py", "tools/offline_setup_config.py", "app/services/bubblewrap.py",
         "app/services/app_lifecycle.py", "app/services/container_runtime.py",
         "app/services/maintenance.py", "app/services/sandbox_check.py",
         "app/services/operations.py", "app/services/upgrades.py", "app/services/release_trust.py",
@@ -199,6 +199,12 @@ PAYLOAD="$STAGE/backend"
 DB_ADMIN_USERNAME=microcapsule_db_admin
 DB_ADMIN_PASSWORD=""
 DB_REMOTE=0
+DB_MODE=local
+EXTERNAL_DB_HOST=""
+EXTERNAL_DB_PORT=5432
+EXTERNAL_DB_NAME=""
+EXTERNAL_DB_USERNAME=""
+EXTERNAL_DB_PASSWORD=""
 PLATFORM_PORT=8080
 if [ -n "$SETUP_CONFIG" ]; then
     install -m 0600 /dev/null "$STAGE/setup-fields"
@@ -206,12 +212,18 @@ if [ -n "$SETUP_CONFIG" ]; then
         fail 'Invalid root-only web installer configuration.'
     mapfile -d '' -t SETUP_FIELDS < "$STAGE/setup-fields"
     rm -f "$STAGE/setup-fields"
-    [ "${#SETUP_FIELDS[@]}" = 7 ] || fail 'Incomplete web installer configuration.'
+    [ "${#SETUP_FIELDS[@]}" = 13 ] || fail 'Incomplete web installer configuration.'
     PLATFORM_PORT="${SETUP_FIELDS[2]}"
     DB_REMOTE="${SETUP_FIELDS[3]}"
     DB_ADMIN_CLIENT="${SETUP_FIELDS[4]}"
     DB_ADMIN_USERNAME="${SETUP_FIELDS[5]}"
     DB_ADMIN_PASSWORD="${SETUP_FIELDS[6]}"
+    DB_MODE="${SETUP_FIELDS[7]}"
+    EXTERNAL_DB_HOST="${SETUP_FIELDS[8]}"
+    EXTERNAL_DB_PORT="${SETUP_FIELDS[9]}"
+    EXTERNAL_DB_NAME="${SETUP_FIELDS[10]}"
+    EXTERNAL_DB_USERNAME="${SETUP_FIELDS[11]}"
+    EXTERNAL_DB_PASSWORD="${SETUP_FIELDS[12]}"
     unset SETUP_FIELDS
 elif [ -n "$DB_ADMIN_CLIENT" ]; then
     DB_REMOTE=1
@@ -245,6 +257,9 @@ install_system_packages() {
         # These files were checked against the signed release inventory above.
         for deb in "${debs[@]}"; do
             package=$(dpkg-deb -f "$deb" Package)
+            if [ "$DB_MODE" = external ] && [ "$package" = postgresql-19 ]; then
+                continue
+            fi
             arch=$(dpkg-deb -f "$deb" Architecture)
             query="$package"
             if [ "$arch" != all ]; then query="$package:$arch"; fi
@@ -259,8 +274,7 @@ install_system_packages() {
             fi
             selected+=("$deb")
         done
-        [ "${#selected[@]}" -gt 0 ] ||
-            fail 'No applicable signed OS dependencies found for this host.'
+        [ "${#selected[@]}" -gt 0 ] || return 0
         # Disable repository sources while allowing APT to acquire local .deb files.
         apt-get "${apt_options[@]}" --simulate install "${selected[@]}"
         apt-get "${apt_options[@]}" -y install "${selected[@]}"
@@ -274,6 +288,9 @@ install_system_packages() {
 
 # Package and wheel inputs are authenticated before apt or pip is invoked.
 PG19=0
+if [ "$DB_MODE" = external ] && [ ! -f "$PAYLOAD/wheels/postgresql-19" ]; then
+    fail 'External PostgreSQL mode requires a complete PG19 offline bundle.'
+fi
 if [ -f "$PAYLOAD/wheels/postgresql-19" ]; then
     PG19=1
     if [ "$DB_REMOTE" = 1 ]; then
@@ -293,13 +310,28 @@ PYIP
     fi
     [ ! -e "$INSTALL_DIR" ] && [ ! -L "$INSTALL_DIR" ] ||
         fail 'PostgreSQL bundle requires a fresh installation.'
-    [ ! -d /etc/postgresql/19/main ] && [ ! -d /var/lib/postgresql/19/main ] ||
-        fail 'Existing PostgreSQL cluster detected.'
+    if [ "$DB_MODE" = local ]; then
+        [ ! -d /etc/postgresql/19/main ] && [ ! -d /var/lib/postgresql/19/main ] ||
+            fail 'Existing PostgreSQL cluster detected.'
+    fi
     export DEBIAN_FRONTEND=noninteractive
 fi
 if [ "$PG19" = 1 ] || ! "$SYSTEM_PYTHON" -I -c 'import ensurepip' >/dev/null 2>&1 ||
    ! command -v bwrap >/dev/null || ! command -v apparmor_parser >/dev/null; then
     install_system_packages python3-venv bubblewrap apparmor
+fi
+if [ "$DB_MODE" = external ]; then
+    pg_bin=/usr/lib/postgresql/19/bin
+    [ -x "$pg_bin/psql" ] && [ -x "$pg_bin/pg_dump" ] ||
+        fail 'PostgreSQL 19 client tools are missing from the offline bundle.'
+    DB_CHECK=$(PGPASSWORD="$EXTERNAL_DB_PASSWORD" PGSSLMODE=require PGCONNECT_TIMEOUT=5 \
+        timeout 15 "$pg_bin/psql" -XAtw -v ON_ERROR_STOP=1 \
+        -h "$EXTERNAL_DB_HOST" -p "$EXTERNAL_DB_PORT" -U "$EXTERNAL_DB_USERNAME" \
+        -d "$EXTERNAL_DB_NAME" -c "SELECT current_setting('server_version_num')::int / 10000, (SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()), (SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%' AND c.relkind IN ('r','p','v','m','S')), has_schema_privilege(current_user,'public','CREATE')" 2>/dev/null) ||
+        fail 'External PostgreSQL connection failed; check IP, TLS, credentials and client access.'
+    [ "$DB_CHECK" = '19|t|0|t' ] ||
+        fail 'External database must be PostgreSQL 19 over TLS, empty, and writable in public schema.'
+    unset DB_CHECK
 fi
 [ "${ENABLE_APP_USER_ISOLATION:-0}" != 1 ] ||
     fail 'This installer requires Bubblewrap isolation.'
@@ -596,6 +628,7 @@ PYPORT
 fi
 
 if [ "$PG19" = 1 ]; then
+  if [ "$DB_MODE" = local ]; then
     [ -f /etc/postgresql/19/main/postgresql.conf ] || pg_createcluster 19 main
     systemctl enable --now postgresql.service
     systemctl start postgresql@19-main.service
@@ -632,6 +665,37 @@ if [ "$PG19" = 1 ]; then
         pg_admin psql -XAtw -d postgres -c 'SELECT 1' >/dev/null || fail 'PostgreSQL failed to restart after remote access configuration.'
     fi
     log "Database management credentials saved to $DB_ADMIN_CREDENTIALS"
+  else
+    "$PYTHON_BIN" -IB - "$CONFIG_FILE" "$SETUP_CONFIG" "$SCRIPT_DIR/tools" <<'PYEXTERNAL'
+import configparser
+import os
+from pathlib import Path
+import sys
+from sqlalchemy import URL
+sys.path.insert(0, sys.argv[3])
+from offline_setup_config import read_setup_file
+
+target = Path(sys.argv[1])
+external = read_setup_file(Path(sys.argv[2]))
+info = target.stat()
+config = configparser.ConfigParser(interpolation=None)
+config.read(target, encoding="utf-8")
+connection = URL.create(
+    "postgresql+psycopg", username=external["external_db_username"],
+    password=external["external_db_password"], host=external["external_db_host"],
+    port=external["external_db_port"], database=external["external_db_name"],
+    query={"sslmode": "require", "connect_timeout": "5"},
+).render_as_string(hide_password=False)
+config.set("database", "connection", connection)
+temporary = target.with_name(target.name + ".setup-db-tmp")
+fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as output:
+    os.fchown(output.fileno(), info.st_uid, info.st_gid)
+    config.write(output)
+os.replace(temporary, target)
+PYEXTERNAL
+    unset EXTERNAL_DB_PASSWORD
+  fi
 fi
 
 CREATED_STORE="$UPDATER_HOME"
@@ -644,6 +708,9 @@ for tool in "${UPDATER_TOOLS[@]}"; do
 done
 for unit in "${UNITS[@]}"; do
     install -o root -g root -m 0644 "$SCRIPT_DIR/deploy/systemd/$unit" "$UNIT_DIR/$unit"
+    if [ "$DB_MODE" = external ] && [ "$unit" = microcapsule-updater.service ]; then
+        printf 'IPAddressAllow=%s\n' "$EXTERNAL_DB_HOST" >> "$UNIT_DIR/$unit"
+    fi
     NEW_FILES+=("$UNIT_DIR/$unit")
 done
 "$SYSTEM_PYTHON" -ISB - "$TRUST_DIR" "$UPDATER_HOME" <<'PYTRUST'
@@ -671,14 +738,17 @@ import sys
 import tempfile
 
 from sqlalchemy.engine import make_url
+sys.path.insert(0, str(Path.cwd()))
 
-config = configparser.ConfigParser()
+config = configparser.ConfigParser(interpolation=None)
 config.read(os.environ["MICROCAPSULE_CONFIG_FILE"], encoding="utf-8")
 url = make_url(config.get("database", "connection", fallback="sqlite:///./data/platform.db"))
-if str(url) == "postgresql+psycopg:///microcapsule":
+if url.drivername == "postgresql+psycopg":
     import subprocess
-    subprocess.run(["/usr/lib/postgresql/19/bin/pg_dump", "-Fc", "-w", "microcapsule"],
-                   check=True, timeout=300)
+    from tools.postgresql_cli import pg_cli
+    command, env = pg_cli(config.get("database", "connection"),
+                          "/usr/lib/postgresql/19/bin/pg_dump", "-Fc", "-w")
+    subprocess.run(command, env=env, check=True, timeout=300)
     sys.exit(0)
 if url.drivername != "sqlite" or not url.database or url.database == ":memory:" or url.query:
     raise ValueError("Native managed install requires local file-backed SQLite")

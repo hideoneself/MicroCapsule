@@ -48,7 +48,7 @@ def backup_status():
 
 
 def create_verified_backup(directory, connection, day, retention_days):
-    if connection == "postgresql+psycopg:///microcapsule":
+    if connection.startswith("postgresql+psycopg:"):
         with tempfile.TemporaryDirectory(dir=directory) as temporary:
             snapshot = Path(temporary) / "snapshot.dump"
             backup_database(connection, snapshot)

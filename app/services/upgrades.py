@@ -125,13 +125,14 @@ def apply_files(stage, root, backup):
 
 def backup_database(connection, destination):
     from sqlalchemy.engine import make_url
+    from tools.postgresql_cli import pg_cli
     url=make_url(connection)
-    if connection == "postgresql+psycopg:///microcapsule":
+    if url.drivername == "postgresql+psycopg":
         import subprocess
         with Path(destination).open("xb") as output:
             os.fchmod(output.fileno(), 0o600)
-            subprocess.run(["/usr/lib/postgresql/19/bin/pg_dump", "-Fc", "-w", "microcapsule"],
-                           stdout=output, check=True, timeout=300)
+            command, env = pg_cli(connection, "/usr/lib/postgresql/19/bin/pg_dump", "-Fc", "-w")
+            subprocess.run(command, env=env, stdout=output, check=True, timeout=300)
         subprocess.run(["/usr/lib/postgresql/19/bin/pg_restore", "-f", "/dev/null", str(destination)],
                        check=True, timeout=300)
         return
