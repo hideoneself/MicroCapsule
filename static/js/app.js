@@ -1535,6 +1535,8 @@
                 if (canAdminister) actions.push(button('delete', '✕ 删除', 'btn-danger'));
             }
             DOM.detailActions.innerHTML = actions.join('');
+            $('#detail-actions-panel').hidden = !canManage;
+            $('#detail-overview').classList.toggle('is-readonly', !canManage);
             const preflightPanel = $('#app-preflight-panel');
             preflightPanel.hidden = !canManage;
             if (canManage) {
@@ -1542,15 +1544,18 @@
                     const summary = $('#app-preflight-summary');
                     const list = $('#app-preflight-list');
                     summary.textContent = '正在检查…';
+                    summary.dataset.state = 'checking';
                     list.replaceChildren();
                     try {
                         const result = await api('GET', '/apps/' + encodeURIComponent(appId) + '/preflight');
                         if (!isCurrent() || state.currentAppId !== appId) return;
                         summary.textContent = result.ready === null ? '该运行模式将在启动时检查依赖'
                             : result.ready ? '检查完成，可以尝试启动' : '检查发现问题，请先处理标记项';
+                        summary.dataset.state = result.ready === null ? 'checking' : result.ready ? 'ready' : 'error';
                         for (const item of result.checks || []) {
                             const row = document.createElement('div');
-                            row.className = 'info-item';
+                            row.className = 'preflight-check';
+                            row.dataset.state = item.status === 'error' ? 'error' : item.status === 'ok' ? 'ok' : 'neutral';
                             const label = document.createElement('div');
                             label.className = 'info-label';
                             label.textContent = item.name + (item.status === 'error' ? ' · 需处理' : '');
@@ -1561,7 +1566,10 @@
                             list.append(row);
                         }
                     } catch (error) {
-                        if (isCurrent() && state.currentAppId === appId) summary.textContent = error.message;
+                        if (isCurrent() && state.currentAppId === appId) {
+                            summary.textContent = error.message;
+                            summary.dataset.state = 'error';
+                        }
                     }
                 };
                 $('#btn-app-preflight').onclick = refreshPreflight;

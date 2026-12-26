@@ -156,21 +156,28 @@
                 </div>
                 <div id="detail-runtime" class="runtime-rail hidden" role="group" aria-label="运行环境"></div>
                 <div class="detail-grid">
-                    <div class="detail-card info-card">
-                        <h3>基本信息</h3>
-                        <div class="info-grid" id="detail-info"></div>
-                    </div>
-                    <div class="detail-card actions-card">
-                        <h3>生命周期管理</h3>
-                        <div class="action-group" id="detail-actions"></div>
-                    </div>
-                    <div class="detail-card" id="app-preflight-panel" hidden>
-                        <div class="log-toolbar"><h3>启动前检查</h3><button type="button" class="btn btn-sm" id="btn-app-preflight">重新检查</button></div>
-                        <p id="app-preflight-summary" class="page-desc" role="status"></p>
-                        <div id="app-preflight-list" class="info-grid"></div>
+                    <div class="detail-overview-grid" id="detail-overview">
+                        <div class="detail-card info-card">
+                            <div class="detail-section-head"><h3>基本信息</h3><p>应用身份、状态与资源概况</p></div>
+                            <div class="info-grid" id="detail-info"></div>
+                        </div>
+                        <div class="detail-operations">
+                            <div class="detail-card actions-card" id="detail-actions-panel">
+                                <div class="detail-section-head"><h3>生命周期管理</h3><p>控制应用运行与访问</p></div>
+                                <div class="action-group" id="detail-actions"></div>
+                            </div>
+                            <div class="detail-card" id="app-preflight-panel" hidden>
+                                <div class="detail-section-head detail-section-head-actions">
+                                    <div><h3>启动前检查</h3><p>检查启动所需条件</p></div>
+                                    <button type="button" class="btn btn-sm" id="btn-app-preflight">重新检查</button>
+                                </div>
+                                <p id="app-preflight-summary" class="preflight-summary" role="status"></p>
+                                <div id="app-preflight-list" class="preflight-list"></div>
+                            </div>
+                        </div>
                     </div>
                     <div class="detail-card" id="app-policy-panel" hidden>
-                        <h3>运行策略</h3>
+                        <div class="detail-section-head"><h3>运行策略</h3><p>健康检查与资源限制</p></div>
                         <p class="page-desc" id="app-policy-hint"></p>
                         <form id="app-policy-form" class="security-policy-grid">
                             <label>健康检查路径<input id="policy-health-path" maxlength="256" placeholder="/api/health"></label>
