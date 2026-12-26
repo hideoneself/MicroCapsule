@@ -11,7 +11,9 @@ test "$(stat -c %u "$release")" = 0
 test "$(stat -c %u "$script_dir/mount.py")" = 0
 test "$(stat -c %u "$release/app/services/nas_policy.py")" = 0
 id micro >/dev/null
-for x in mount.cifs mount.nfs4 systemctl; do command -v "$x" >/dev/null; done
+for x in mount.cifs mount.nfs4 systemctl; do
+    command -v "$x" >/dev/null || { echo "Missing NAS component: $x" >&2; exit 1; }
+done
 test -d /etc/polkit-1/rules.d
 test ! -L /mnt/microcapsule
 if [ -e /mnt/microcapsule ]; then

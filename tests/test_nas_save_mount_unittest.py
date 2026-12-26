@@ -72,6 +72,8 @@ class NasSaveMountTests(unittest.TestCase):
             patch.object(self.module, 'uses_docker_python', return_value=False),
             patch.object(self.module, 'mounted', side_effect=lambda _row: self.mounted),
             patch.object(self.module, 'operate', side_effect=operate),
+            patch.object(self.module, 'record_status'),
+            patch.object(self.module, 'failure_reason', return_value='NAS 挂载失败'),
             patch.object(self.module, 'storage_dir', side_effect=lambda row: '/storage' if row.enabled and self.mounted else (_ for _ in ()).throw(ValueError('not mounted'))),
         ]
 

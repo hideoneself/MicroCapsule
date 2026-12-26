@@ -164,6 +164,11 @@
                         <h3>生命周期管理</h3>
                         <div class="action-group" id="detail-actions"></div>
                     </div>
+                    <div class="detail-card" id="app-preflight-panel" hidden>
+                        <div class="log-toolbar"><h3>启动前检查</h3><button type="button" class="btn btn-sm" id="btn-app-preflight">重新检查</button></div>
+                        <p id="app-preflight-summary" class="page-desc" role="status"></p>
+                        <div id="app-preflight-list" class="info-grid"></div>
+                    </div>
                     <div class="detail-card" id="app-policy-panel" hidden>
                         <h3>运行策略</h3>
                         <p class="page-desc" id="app-policy-hint"></p>
@@ -293,7 +298,8 @@
                     </form>
                     <p id="nas-transport-warning" class="page-desc" hidden></p>
                     <p id="nas-result" role="status"></p>
-                    <table class="data-table"><thead><tr><th>应用</th><th>共享位置</th><th>权限</th><th>挂载状态</th><th>操作</th></tr></thead>
+                    <p id="nas-components-status" class="page-desc" role="status"></p>
+                    <table class="data-table"><thead><tr><th>应用</th><th>共享位置</th><th>权限</th><th>挂载状态</th><th>最近检查 / 恢复</th><th>操作</th></tr></thead>
                         <tbody id="nas-rows"></tbody></table>
                     <p class="page-desc">挂载成功后自动重连。卸载会暂停自动重连。删除配置不会删除 NAS 文件，应用下次启动恢复本地模式。</p>
                 </div>

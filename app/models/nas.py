@@ -1,4 +1,5 @@
-from sqlalchemy import Column, String, Text, Boolean, ForeignKey, CheckConstraint
+from sqlalchemy import Column, String, Text, Boolean, ForeignKey, CheckConstraint, DateTime
+from app.database import to_cst
 from app.database import Base
 
 
@@ -14,7 +15,18 @@ class Nas(Base):
     secret = Column(Text, nullable=False)
     enabled = Column(Boolean, nullable=False)
     readonly = Column(Boolean, nullable=False)
+    last_error = Column(Text, nullable=False, default='', server_default='')
+    last_checked_at = Column(DateTime, nullable=True)
+    last_recovered_at = Column(DateTime, nullable=True)
 
     def public(self):
         return {k: getattr(self,k) for k in (
             'key','app_id','host','protocol','share','username','enabled','readonly')}
+
+    def status(self):
+        result = self.public()
+        result['last_error'] = self.last_error
+        for key in ('last_checked_at', 'last_recovered_at'):
+            value = getattr(self, key)
+            result[key] = to_cst(value).isoformat() if value else None
+        return result

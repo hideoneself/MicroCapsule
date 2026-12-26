@@ -265,6 +265,18 @@ def get_app_detail(
     return _describe_app(db, user, app, live=True)
 
 
+@router.get('/{app_id}/preflight')
+def get_app_preflight(
+    app_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_password_changed),
+):
+    app = _get_app_or_404(db, app_id)
+    require_manage(db, user, app)
+    from app.services.app_preflight import check_app_start
+    return check_app_start(app, db)
+
+
 @router.post("/upload/preflight")
 async def preflight_app(
     file: UploadFile = File(...), runtime_type: str = Form('python'),

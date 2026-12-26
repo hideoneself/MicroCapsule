@@ -1227,6 +1227,12 @@ def _queue_uploaded_upgrade(file_path, safe_name, file_size, version, descriptio
         db.commit()
         with tempfile.TemporaryDirectory(prefix="upgrade-stage-", dir=_upgrade_subdir("staging")) as stage:
             verified = stage_archive(file_path, stage, TrustStore.load(DEFAULT_TRUST_DIR))
+            if (Path(stage) / 'deploy' / 'nas' / 'setup.sh').is_file():
+                from app.services.nas import system_dependencies
+                missing = system_dependencies()
+                if missing:
+                    raise HTTPException(409, 'NAS 组件缺失：' + '、'.join(missing) +
+                                        '。请用完整离线安装包补齐后再升级')
         if verified.version != version:
             raise ValueError("release version does not match request")
         prepared = prepare_update_job(
@@ -1259,7 +1265,7 @@ def _queue_uploaded_upgrade(file_path, safe_name, file_size, version, descriptio
         except Exception:
             db.rollback()
         raise HTTPException(status_code=409, detail="已有升级正在处理") from None
-    except Exception:
+    except Exception as error:
         db.rollback()
         if prepared is not None:
             try:
@@ -1279,6 +1285,8 @@ def _queue_uploaded_upgrade(file_path, safe_name, file_size, version, descriptio
                 db.rollback()
                 logger.error("update job database recovery failed code=job_db_recovery_failed")
         logger.warning("upgrade queue failed code=queue_failed")
+        if isinstance(error, HTTPException):
+            raise error
         raise HTTPException(status_code=400, detail="升级包验证或排队失败") from None
     return response
 

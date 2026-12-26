@@ -1535,6 +1535,38 @@
                 if (canAdminister) actions.push(button('delete', '✕ 删除', 'btn-danger'));
             }
             DOM.detailActions.innerHTML = actions.join('');
+            const preflightPanel = $('#app-preflight-panel');
+            preflightPanel.hidden = !canManage;
+            if (canManage) {
+                const refreshPreflight = async () => {
+                    const summary = $('#app-preflight-summary');
+                    const list = $('#app-preflight-list');
+                    summary.textContent = '正在检查…';
+                    list.replaceChildren();
+                    try {
+                        const result = await api('GET', '/apps/' + encodeURIComponent(appId) + '/preflight');
+                        if (!isCurrent() || state.currentAppId !== appId) return;
+                        summary.textContent = result.ready === null ? '该运行模式将在启动时检查依赖'
+                            : result.ready ? '检查完成，可以尝试启动' : '检查发现问题，请先处理标记项';
+                        for (const item of result.checks || []) {
+                            const row = document.createElement('div');
+                            row.className = 'info-item';
+                            const label = document.createElement('div');
+                            label.className = 'info-label';
+                            label.textContent = item.name + (item.status === 'error' ? ' · 需处理' : '');
+                            const message = document.createElement('div');
+                            message.className = 'info-value';
+                            message.textContent = item.message;
+                            row.append(label, message);
+                            list.append(row);
+                        }
+                    } catch (error) {
+                        if (isCurrent() && state.currentAppId === appId) summary.textContent = error.message;
+                    }
+                };
+                $('#btn-app-preflight').onclick = refreshPreflight;
+                refreshPreflight();
+            }
             configureAppPolicy(app);
             ['app-env-panel','app-config-panel','app-logs-panel','app-scan-panel'].forEach(function(id) {
                 const panel = document.getElementById(id);
@@ -4409,6 +4441,9 @@ function formatTime(iso) {
         try {
             const data = await api('GET','/admin/storage');
             if (state.user !== owner || state.currentPage !== 'admin-storage') return;
+            $('#nas-components-status').textContent = data.missing_components?.length
+                ? '服务器缺少 NAS 组件：' + data.missing_components.join('、')
+                : 'NAS 系统组件已就绪；状态每 60 秒巡检一次，点击“刷新状态”查看最新结果。';
             const select = nasForm.elements.app_id;
             const chosen = select.value;
             select.replaceChildren(...data.apps.map(id => new Option(id,id)));
@@ -4417,8 +4452,12 @@ function formatTime(iso) {
             rows.replaceChildren();
             for (const item of data.items) {
                 const tr = rows.insertRow();
+                const storageStatus = item.last_error ? '异常：' + item.last_error
+                    : item.mounted ? '已挂载' : item.enabled ? '等待重连' : '已卸载';
+                const times = '检查 ' + formatHealthTime(item.last_checked_at)
+                    + ' / 恢复 ' + formatHealthTime(item.last_recovered_at);
                 for (const value of [item.app_id,item.protocol.toUpperCase()+' · '+item.host+'/'+item.share,
-                    item.readonly?'只读':'读写',item.mounted?'已挂载':item.enabled?'等待重连':'已卸载']) {
+                    item.readonly?'只读':'读写',storageStatus,times]) {
                     tr.insertCell().textContent = value;
                 }
                 const cell = tr.insertCell();

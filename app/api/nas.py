@@ -8,7 +8,8 @@ from app.config import settings
 from app.database import SessionLocal
 from app.models.app import MicroApp
 from app.models.nas import Nas
-from app.services.nas import cipher, lock, operate, storage_dir
+from app.services.nas import (cipher, failure_reason, lock, operate, record_status,
+                              storage_dir, system_dependencies)
 from app.services.nas_policy import mounted, validate
 from app.services.docker_python_runtime import uses_docker_python
 from app.services.operations import app_operation_lock
@@ -44,13 +45,13 @@ def listing(user=Depends(admin)):
                 if not uses_docker_python(a)]
         items = []
         for row in db.query(Nas):
-            d = row.public()
+            d = row.status()
             try:
                 d['mounted'] = mounted(d)
             except ValueError:
                 d['mounted'] = False
             items.append(d)
-        return dict(apps=apps,items=items)
+        return dict(apps=apps,items=items,missing_components=system_dependencies())
 
 
 @router.post('')
@@ -105,9 +106,11 @@ def change(body: dict, request: Request, user=Depends(admin)):
                 try:
                     operate(row,'mount')
                     storage_dir(row)
-                except Exception:
+                    record_status(db,row,recovered=bool(row.last_error) or not was_mounted)
+                except Exception as error:
                     row.enabled = False
                     db.commit()
+                    record_status(db,row,error=failure_reason(row,error))
                     if not was_mounted:
                         operate(row,"unmount")
                     raise
@@ -118,6 +121,8 @@ def change(body: dict, request: Request, user=Depends(admin)):
                 if action == 'delete':
                     db.delete(row)
                     db.commit()
+                else:
+                    record_status(db,row)
             elif action == 'check':
                 path = storage_dir(row)
                 usage = subprocess.check_output(['/usr/bin/df','-B1','--output=size,avail',str(path)],

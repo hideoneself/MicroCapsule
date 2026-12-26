@@ -256,6 +256,19 @@ class HostPlatform:
             self._private_worker("restore", stdin=snapshot)
 
     def preflight(self, candidate, previous, release):
+        if (candidate / 'deploy' / 'nas' / 'setup.sh').is_file():
+            missing = [name for name in ('mount.cifs', 'mount.nfs4', 'systemctl')
+                       if shutil.which(name) is None]
+            missing.extend(str(path) for path in (
+                Path('/usr/local/lib/microcapsule-nas/mount.py'),
+                Path('/usr/local/lib/microcapsule-nas/nas_policy.py'),
+                Path('/etc/systemd/system/microcapsule-nas-action.service'),
+                Path('/etc/polkit-1/rules.d/49-microcapsule-nas.rules'),
+                Path('/etc/tmpfiles.d/microcapsule-nas.conf'),
+            ) if not path.is_file())
+            if missing:
+                raise ValueError('NAS 组件缺失：' + ', '.join(missing) +
+                                 '。请使用完整离线安装包补齐系统组件后再升级')
         old_lock = previous / "requirements.lock.txt"
         new_lock = candidate / "requirements.lock.txt"
         if old_lock.read_bytes() != new_lock.read_bytes():
