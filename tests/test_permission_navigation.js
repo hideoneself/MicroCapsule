@@ -1306,6 +1306,7 @@ test('app details allow saving running service policy for its next start', async
     b.window.navigate('detail',{appId:'demo'});
     b.request('/apps/demo/detail').reply(app);
     await tick();
+    await b.node('detail-tab-policy').fire('click');
     assert.equal(b.node('app-policy-panel').hidden, false);
     assert.equal(b.node('btn-save-app-policy').disabled, false);
     assert.equal(b.node('btn-check-app-health').disabled, false);
@@ -1340,4 +1341,31 @@ test('app details allow saving running service policy for its next start', async
     b.request('/apps/demo/detail').reply({...app,status:'stopped',restart_limit:3});
     await saving;
     assert.match(b.node('app-policy-status').textContent,/已保存/);
+});
+
+test('detail tabs keep operations visible and stop resource polling after navigation', async () => {
+    const b = browser();
+    await b.login('admin', 1);
+    b.window.navigate('detail', {appId:'demo'});
+    b.request('/apps/demo/detail').reply({app_id:'demo', name:'Demo', version:'1.0', status:'running',
+        runtime_backend:'native', runtime_type:'python', execution_mode:'service', can_manage:true,
+        max_memory_mb:256, max_disk_mb:1024});
+    await tick();
+    assert.equal(b.node('app-info-panel').hidden, false);
+    assert.equal(b.node('app-preflight-panel').hidden, true);
+    await b.node('detail-tab-preflight').fire('click');
+    assert.equal(b.node('app-preflight-panel').hidden, false);
+    assert.equal(b.node('detail-tab-preflight')['aria-selected'], 'true');
+    await b.node('detail-tab-logs').fire('click');
+    assert.equal(b.node('app-logs-panel').hidden, false);
+    assert.equal(b.node('app-env-panel').hidden, true);
+    const resources = b.request('/apps/demo/resource-summary');
+    resources.reply({usage:{state:'running',cpu_percent:1.5,memory_mb:64,sampled_at:'2026-12-26T05:00:00Z'},
+        disk_mb:12.5,disk_limit_mb:1024});
+    await tick();
+    assert.equal(b.node('detail-resource-cpu').textContent, '1.5%');
+    assert.equal(b.node('detail-resource-disk').textContent, '12.5 MB / 1024 MB');
+    b.window.navigate('market');
+    assert.equal(b.node('detail-resource-cpu').textContent, '—');
+    assert.ok(![...b.intervals.values()].some(timer => timer.ms === 15000));
 });

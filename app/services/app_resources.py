@@ -276,6 +276,33 @@ class NativeProcessSampler:
 _native_sampler = NativeProcessSampler()
 
 
+def bounded_directory_mb(root, *, max_entries=8192, max_seconds=0.2):
+    """Count regular files without following links or spending unbounded time on NAS trees."""
+    deadline = time.monotonic() + max_seconds
+    pending = [Path(root)]
+    total = 0
+    seen = 0
+    try:
+        if pending[0].is_symlink() or not pending[0].is_dir():
+            return None
+        while pending:
+            if time.monotonic() >= deadline:
+                return None
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    seen += 1
+                    if seen > max_entries or time.monotonic() >= deadline:
+                        return None
+                    info = entry.stat(follow_symlinks=False)
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append(Path(entry.path))
+                    elif stat.S_ISREG(info.st_mode):
+                        total += info.st_size
+        return round(total / 1048576, 1)
+    except (OSError, ValueError):
+        return None
+
+
 def sample_docker_resources(app, db):
     """Docker resource collection is unavailable in this release."""
     return ResourceUsage('unavailable')

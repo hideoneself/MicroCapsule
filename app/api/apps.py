@@ -34,7 +34,7 @@ from app.services.app_lifecycle import (
 from app.services.scanner import scan_directory
 from app.api.common import clamp_page
 from app.services.app_audit import audit_actor
-from app.services.app_resources import sample_visible_resources
+from app.services.app_resources import bounded_directory_mb, sample_visible_resources
 from app.services.app_health_monitor import app_health_monitor, probe_health
 from app.services.app_presentation import (
     audit_app, describe_app, runtime_view, public_runtime_error, runtime_error_status,
@@ -248,6 +248,22 @@ def get_app_resources(
     """Resource metrics contain only the current user's visible DB apps."""
     apps = visible_apps(db.query(MicroApp), user).all()
     return {"items": sample_visible_resources(apps, db, user.id)}
+
+
+@router.get('/{app_id}/resource-summary')
+def get_app_resource_summary(
+    app_id: str, db: Session = Depends(get_db),
+    user: User = Depends(require_password_changed),
+):
+    """Current process metrics and bounded application-directory usage for managers."""
+    app = _get_app_or_404(db, app_id)
+    require_manage(db, user, app)
+    usage = sample_visible_resources([app], db, user.id).get(app_id, {})
+    disk_mb = None
+    if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}', app_id):
+        disk_mb = bounded_directory_mb(os.path.join(settings.apps_dir, app_id))
+    return {'usage': usage, 'disk_mb': disk_mb, 'disk_limit_mb': app.max_disk_mb,
+            'health_monitor': app_health_monitor.status(app)}
 
 
 @router.get("/{app_id}/detail", response_model=AppInfoResponse, response_model_exclude_none=True)

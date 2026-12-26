@@ -672,11 +672,97 @@
             && state.token === token && state.user?.id === userId;
     }
 
+    const detailTabGroups = {
+        main: {info:'app-info-panel', preflight:'app-preflight-panel', policy:'app-policy-panel'},
+        secondary: {env:'app-env-panel', config:'app-config-panel', logs:'app-logs-panel', scan:'app-scan-panel'},
+    };
+    const detailTabSelection = {main:'info', secondary:'env'};
+    function setDetailTab(group, selected) {
+        const panels = detailTabGroups[group];
+        if (!panels || !panels[selected] || $(`#detail-tab-${selected}`).hidden) return;
+        detailTabSelection[group] = selected;
+        for (const [name, id] of Object.entries(panels)) {
+            const button = $(`#detail-tab-${name}`);
+            const active = name === selected && !button.hidden;
+            button.setAttribute('aria-selected', String(active));
+            button.tabIndex = active ? 0 : -1;
+            $(`#${id}`).hidden = !active;
+        }
+    }
+    function syncDetailTabs(canManage, policyAvailable) {
+        $('#detail-tab-preflight').hidden = !canManage;
+        $('#detail-tab-policy').hidden = !policyAvailable;
+        $('#detail-secondary').hidden = !canManage;
+        setDetailTab('main', !canManage || (detailTabSelection.main === 'policy' && !policyAvailable)
+            ? 'info' : detailTabSelection.main);
+        if (canManage) setDetailTab('secondary', detailTabSelection.secondary);
+    }
+
+    let detailResourceTimer = null;
+    let detailResourceRequest = null;
+    let detailResourceApp = null;
+    function stopDetailResources() {
+        if (detailResourceTimer !== null) clearInterval(detailResourceTimer);
+        detailResourceTimer = null;
+        detailResourceRequest?.abort();
+        detailResourceRequest = null;
+    }
+    async function refreshDetailResources(appId, isCurrent) {
+        if (!isCurrent() || state.currentPage !== 'detail' || state.currentAppId !== appId || detailResourceRequest) return;
+        const controller = new AbortController();
+        detailResourceRequest = controller;
+        const timeout = setTimeout(() => controller.abort(), 20000);
+        const cpu = $('#detail-resource-cpu');
+        const memory = $('#detail-resource-memory');
+        const disk = $('#detail-resource-disk');
+        const sampled = $('#detail-resource-time');
+        try {
+            const data = await api('GET', `/apps/${encodeURIComponent(appId)}/resource-summary`, null, controller.signal);
+            if (!isCurrent() || state.currentAppId !== appId) return;
+            const usage = data.usage || {};
+            const valid = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+            const format = value => String(Math.round(value * 10) / 10);
+            cpu.textContent = usage.state === 'stopped' ? '未运行' : valid(usage.cpu_percent) ? format(usage.cpu_percent) + '%' : '—';
+            memory.textContent = usage.state === 'stopped' ? '未运行' : valid(usage.memory_mb) ? format(usage.memory_mb) + ' MB' : '—';
+            disk.textContent = valid(data.disk_mb) ? format(data.disk_mb) + ' MB' : '—';
+            if (valid(data.disk_limit_mb)) disk.textContent += ' / ' + format(data.disk_limit_mb) + ' MB';
+            sampled.textContent = '最近采样：' + (usage.sampled_at ? formatHealthTime(usage.sampled_at) : '刚刚')
+                + (data.disk_mb === null ? ' · 目录用量暂不可用' : '');
+            if (detailResourceApp?.app_id === appId && data.health_monitor) {
+                DOM.detailRuntime.innerHTML = runtimeRailHtml({...detailResourceApp, health_monitor:data.health_monitor});
+            }
+        } catch (error) {
+            if (isCurrent() && state.currentAppId === appId && !controller.signal.aborted) {
+                if (!detailFailed(isCurrent, error)) sampled.textContent = '资源数据暂不可用';
+            }
+        } finally {
+            clearTimeout(timeout);
+            if (detailResourceRequest === controller) detailResourceRequest = null;
+        }
+    }
+    function startDetailResources(appId, isCurrent, app) {
+        stopDetailResources();
+        detailResourceApp = app;
+        refreshDetailResources(appId, isCurrent);
+        detailResourceTimer = setInterval(() => refreshDetailResources(appId, isCurrent), 15000);
+    }
+
     function clearDetail() {
+        stopDetailResources();
+        detailResourceApp = null;
         _configLoadVersion++;
         state.currentAppId = null;
         for (const node of [DOM.detailName, DOM.detailDesc, DOM.detailRuntime, DOM.detailInfo,
                             DOM.detailActions, DOM.logOutput, DOM.scanResults]) node.textContent = '';
+        for (const id of ['detail-meta','detail-more-actions']) $(`#${id}`).textContent = '';
+        $('#detail-actions-panel').hidden = true;
+        $('#detail-more-panel').hidden = true;
+        $('#detail-aside').hidden = true;
+        $('#detail-secondary').hidden = true;
+        for (const id of ['detail-resource-cpu','detail-resource-memory','detail-resource-disk']) $(`#${id}`).textContent = '—';
+        $('#detail-resource-time').textContent = '';
+        detailTabSelection.main = 'info';
+        detailTabSelection.secondary = 'env';
         for (const id of ['app-env-panel','app-config-panel','app-logs-panel','app-scan-panel'])
             document.getElementById(id).classList.add('hidden');
         for (const id of ['app-runtime-env','app-runtime-config']) {
@@ -1492,13 +1578,17 @@
             const app = await api("GET", `/apps/${encodeURIComponent(appId)}/detail`);
             if (!isCurrent() || state.currentAppId !== appId) return;
             DOM.detailName.textContent = app.name;
-            DOM.detailDesc.textContent = `v${app.version} — ${app.description || "暂无描述"}`;
+            DOM.detailDesc.textContent = app.description || '暂无描述';
 
             const canManage = app.can_manage === true;
             const canAdminister = app.can_administer === true;
             const statusLabels = canManage ? { running: "运行中", stopped: "已停止", stopping: "停止中", error: "异常" } :
                 {running: "可访问", stopped: "暂不可用"};
             const statusCls = { running: "badge-running", stopped: "badge-stopped", stopping: "badge-stopped", error: "badge-error" };
+            $('#detail-meta').innerHTML = `<span class="badge ${statusCls[app.status] || 'badge-stopped'}">${escapeHtml(statusLabels[app.status] || app.status)}</span>`
+                + `<span>v${escapeHtml(app.version)}</span>`
+                + `<span>${app.execution_mode === 'task' ? '限时任务' : '常驻服务'}</span>`
+                + (app.last_error ? '<span class="detail-fault">最近运行异常，请查看日志</span>' : '');
             if (DOM.detailRuntime) {
                 DOM.detailRuntime.innerHTML = runtimeRailHtml(app);
                 DOM.detailRuntime.classList.toggle("hidden", !canManage);
@@ -1506,16 +1596,9 @@
 
             DOM.detailInfo.innerHTML = `
                 <div class="info-item"><div class="info-label">应用 ID</div><div class="info-value"><code>${escapeHtml(app.app_id)}</code></div></div>
-                <div class="info-item"><div class="info-label">版本</div><div class="info-value">${escapeHtml(app.version)}</div></div>
                 <div class="info-item"><div class="info-label">界面</div><div class="info-value">${app.web_ui === false ? "无网页界面" : "网页应用"}</div></div>
-                <div class="info-item"><div class="info-label">状态</div><div class="info-value"><span class="badge ${statusCls[app.status] || "badge-stopped"}">${escapeHtml(statusLabels[app.status] || app.status)}</span></div></div>
                 ${canManage ? `
-                <div class="info-item"><div class="info-label">内存限制</div><div class="info-value">${app.max_memory_mb} MB</div></div>
-                <div class="info-item"><div class="info-label">运行方式</div><div class="info-value">${app.execution_mode === 'task' ? '限时任务' : '常驻服务'}</div></div>
                 <div class="info-item"><div class="info-label">自动重启次数</div><div class="info-value">${Number(app.restart_count || 0)} / ${Number(app.restart_limit || 0)}</div></div>
-                <div class="info-item"><div class="info-label">目录容量上限</div><div class="info-value">${Number(app.max_disk_mb || 1024)} MB（定期巡检）</div></div>
-                ${app.last_error ? `<div class="info-item"><div class="info-label">最近故障</div><div class="info-value">${escapeHtml(app.last_error === "runtime_unavailable" ? "运行服务暂不可用，请稍后重试" : "运行异常，请检查应用日志与运行环境")}</div></div>` : ''}
-                <div class="info-item"><div class="info-label">CPU 时间预算</div><div class="info-value">${app.execution_mode === 'task' ? Number(app.max_cpu_time_s || 300) + ' 秒（逐进程累计）' : '常驻服务不限累计时间'}</div></div>
                 <div class="info-item"><div class="info-label">进程 PID</div><div class="info-value">${app.pid > 0 ? app.pid : "-"}</div></div>
                 ` : ''}
                 <div class="info-item"><div class="info-label">所属者 ID</div><div class="info-value">${app.owner_id}</div></div>
@@ -1526,21 +1609,25 @@
             const id = escapeHtml(app.app_id);
             const button = (action, label, style = '') => `<button class="btn btn-sm ${style}" data-action="${action}" data-appid="${id}">${label}</button>`;
             const actions = [];
+            const moreActions = [];
             if (canManage) {
                 if (app.status === 'running') {
                     actions.push(button('stop', '⏹ 停止', 'btn-danger'), button('restart', '⟳ 重启'));
                     if (app.web_ui !== false) actions.push(button('visit', '↗ 访问'));
-                } else {
+                    else actions.push(button('nonweb', '⋯ 无网页界面'));
+                } else if (app.status !== 'stopping') {
                     actions.push(button('start', '▶ 启动', 'btn-primary'));
                 }
                 if (canAdminister && app.status === 'stopped' && app.previous_version) {
-                    actions.push(button('rollback-app', '回滚到 v' + escapeHtml(app.previous_version)));
+                    moreActions.push(button('rollback-app', '回滚到 v' + escapeHtml(app.previous_version)));
                 }
-                if (canAdminister) actions.push(button('delete', '✕ 删除', 'btn-danger'));
+                if (canAdminister) moreActions.push(button('delete', '✕ 删除', 'btn-danger'));
             }
             DOM.detailActions.innerHTML = actions.join('');
+            $('#detail-more-actions').innerHTML = moreActions.join('');
+            $('#detail-more-panel').hidden = !moreActions.length;
             $('#detail-actions-panel').hidden = !canManage;
-            $('#detail-overview').classList.toggle('is-readonly', !canManage);
+            $('#detail-aside').hidden = !canManage;
             const preflightPanel = $('#app-preflight-panel');
             preflightPanel.hidden = !canManage;
             if (canManage) {
@@ -1584,6 +1671,8 @@
                 const panel = document.getElementById(id);
                 if (panel) panel.classList.toggle('hidden', !canManage);
             });
+            syncDetailTabs(canManage, canManage && app.runtime_backend === 'native' && app.runtime_type === 'python');
+            if (canManage) startDetailResources(appId, isCurrent, app);
             // 加载日志
             if (canManage) loadLogs(appId);
             DOM.scanResults.innerHTML = "";
@@ -4024,6 +4113,24 @@ function formatTime(iso) {
 
     // 详情
     DOM.btnBackMarket.addEventListener("click", () => navigate("market"));
+    for (const [group, panels] of Object.entries(detailTabGroups)) {
+        const names = Object.keys(panels);
+        for (const name of names) {
+            const tab = $(`#detail-tab-${name}`);
+            tab.addEventListener('click', () => setDetailTab(group, name));
+            tab.addEventListener('keydown', event => {
+                if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+                const visible = names.filter(item => !$(`#detail-tab-${item}`).hidden);
+                const index = visible.indexOf(name);
+                const next = event.key === 'Home' ? visible[0]
+                    : event.key === 'End' ? visible.at(-1)
+                    : visible[(index + (event.key === 'ArrowRight' ? 1 : -1) + visible.length) % visible.length];
+                event.preventDefault();
+                setDetailTab(group, next);
+                $(`#detail-tab-${next}`).focus();
+            });
+        }
+    }
     DOM.btnRefreshLogs.addEventListener("click", function() {
         if (state.currentAppId) loadLogs(state.currentAppId);
     });
