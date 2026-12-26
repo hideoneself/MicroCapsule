@@ -1,10 +1,12 @@
 # 微舱（MicroCapsule）离线微应用托管平台
 
-[下载 1.9.8 PostgreSQL 19 Web 向导离线安装包和代码升级包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.9.8-pg19) · [安装说明](docs/postgresql19.md)
+[下载 1.10.0 PostgreSQL 19 Web 向导离线安装包和代码升级包](https://github.com/hideoneself/MicroCapsule/releases/tag/v1.10.0-pg19) · [安装说明](docs/postgresql19.md)
 
-当前源码版本为 1.9.8。上方完整包供全新安装；已有平台请使用签名代码升级包，不能用完整安装包覆盖。
+当前源码版本为 1.10.0。上方完整包供全新安装；已有平台请使用签名代码升级包，不能用完整安装包覆盖。
 
 1.9.7 增加 NAS 组件升级预检、应用详情中的启动前检查，以及存储管理页的 NAS 失败原因、最近巡检和恢复时间。1.9.8 修正非特权平台进程检查 root 专属系统目录时的权限错误。NAS 挂载缺失时每 60 秒自动重试；升级包缺少宿主组件时会在停机前给出缺项。已有安装的系统组件需先补齐，代码升级不会自动安装系统软件包。
+
+1.10.0 将微应用详情调整为顶部状态与操作、主体页签、实时资源侧栏和下方配置页签；运行中的 Python 微应用可保存策略，进程内存与 CPU 限制在下次启动后生效。
 
 适用于全新 Ubuntu Server 24.04 amd64。请下载 Release 附件，源码压缩包不含系统依赖。已有 SQLite 实例请勿直接覆盖安装。
 
