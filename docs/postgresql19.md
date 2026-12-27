@@ -1,4 +1,4 @@
-# 微舱 1.10.1 · PostgreSQL 19 Web 向导离线安装
+# 微舱 2.0.1 · PostgreSQL 19 Web 向导离线安装
 
 适用于全新 Ubuntu Server 24.04 amd64、systemd、Python 3.12 和 OpenSSL 3。安装前创建虚拟机快照，保持 AppArmor 启用。向导可选择本机或外部 PostgreSQL 19。本机模式创建 19/main 集群、micro 普通数据库角色及 microcapsule 数据库，通过 Unix socket 和 peer 认证连接；外部模式使用现有空库，不在平台服务器上创建数据库集群。
 
@@ -12,7 +12,7 @@
 在该目录执行下列命令。任何校验失败时停止安装。
 
 ```bash
-name=MicroCapsule-1.10.1-PG19-Ubuntu24.04-amd64-20261226
+name=MicroCapsule-2.0.1-PG19-Ubuntu24.04-amd64-20261227
 sha256sum prod-1.pub
 sha256sum -c "$name.tar.gz.sha256"
 (printf '302a300506032b6570032100' | python3 -c 'import sys;sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))'; base64 -d prod-1.pub) > prod-1.der
