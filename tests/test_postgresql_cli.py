@@ -13,4 +13,5 @@ def test_external_postgresql_command_keeps_secret_in_environment():
     command, environment = pg_cli(url, "pg_dump", "-Fc")
     assert command == ["pg_dump", "-h", "10.10.10.230", "-p", "5432", "-U", "micro_app", "-d", "microcapsule", "-Fc"]
     assert environment["PGPASSWORD"] == "p@ssword"
+    assert environment["HOME"] == "/opt/microcapsule/data"
     assert "p@ssword" not in repr(command)

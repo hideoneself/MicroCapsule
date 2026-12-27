@@ -21,6 +21,9 @@ def pg_cli(connection: str, executable: str, *options: str):
             or not parsed.port or not parsed.path[1:]):
         raise ValueError("Unsupported managed PostgreSQL connection")
     env = os.environ.copy()
+    # The updater runs with ProtectHome=yes. libpq still probes
+    # ~/.postgresql/postgresql.crt for optional client certificates.
+    env["HOME"] = "/opt/microcapsule/data"
     env["PGPASSWORD"] = unquote(parsed.password)
     env["PGSSLMODE"] = "require"
     env["PGCONNECT_TIMEOUT"] = "5"
