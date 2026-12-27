@@ -191,7 +191,7 @@ class HostPlatform:
             raise PermissionError("unsafe platform identity")
         self.python = INSTALL / "venv" / "bin" / "python"
         self.environment = {
-            "PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8", "HOME": self.account.pw_dir,
+            "PATH": "/usr/sbin:/usr/bin", "LANG": "C.UTF-8", "HOME": str(INSTALL / "data"),
             "MICROCAPSULE_CONFIG_FILE": str(INSTALL / "data" / "config.ini"),
         }
 
