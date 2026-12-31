@@ -4529,6 +4529,7 @@ function formatTime(iso) {
     setInterval(_updateClock, 1000);
     const nasForm = $('#nas-form');
     const nasResult = $('#nas-result');
+    const nasSaveButton = $('#nas-save-button');
     function nasPrivateHttp() {
         if (location.protocol !== 'http:') return false;
         const parts = location.hostname.split('.').map(Number);
@@ -4560,32 +4561,72 @@ function formatTime(iso) {
         try {
             const data = await api('GET','/admin/storage');
             if (state.user !== owner || state.currentPage !== 'admin-storage') return;
-            $('#nas-components-status').textContent = data.missing_components?.length
+            const componentsNote = $('#nas-components-status');
+            componentsNote.classList.toggle('is-warning', !!data.missing_components?.length);
+            componentsNote.textContent = data.missing_components?.length
                 ? '服务器缺少 NAS 组件：' + data.missing_components.join('、')
                 : 'NAS 系统组件已就绪；状态每 60 秒巡检一次，点击“刷新状态”查看最新结果。';
             const select = nasForm.elements.app_id;
             const chosen = select.value;
             select.replaceChildren(...data.apps.map(id => new Option(id,id)));
             if (data.apps.includes(chosen)) select.value = chosen;
+            nasSaveButton.disabled = !data.apps.length || !!nasForm.dataset.busy;
             const rows = $('#nas-rows');
             rows.replaceChildren();
+            const counts = {mounted:0, waiting:0, error:0, stopped:0};
             for (const item of data.items) {
                 const tr = rows.insertRow();
-                const storageStatus = item.last_error ? '异常：' + item.last_error
-                    : item.mounted ? '已挂载' : item.enabled ? '等待重连' : '已卸载';
-                const times = '检查 ' + formatHealthTime(item.last_checked_at)
-                    + ' / 恢复 ' + formatHealthTime(item.last_recovered_at);
-                for (const value of [item.app_id,item.protocol.toUpperCase()+' · '+item.host+'/'+item.share,
-                    item.readonly?'只读':'读写',storageStatus,times]) {
-                    tr.insertCell().textContent = value;
+                const stateName = item.last_error ? 'error'
+                    : item.mounted ? 'mounted' : item.enabled ? 'waiting' : 'stopped';
+                counts[stateName] += 1;
+                const appCell = tr.insertCell();
+                const appName = document.createElement('strong');
+                appName.className = 'nas-row-app';
+                appName.textContent = item.app_id;
+                appCell.append(appName);
+                const locationCell = tr.insertCell();
+                const location = document.createElement('span');
+                location.className = 'nas-row-location';
+                location.textContent = item.host + '/' + item.share;
+                location.title = location.textContent;
+                const protocol = document.createElement('small');
+                protocol.className = 'nas-row-secondary';
+                protocol.textContent = item.protocol.toUpperCase();
+                locationCell.append(location, protocol);
+                const modeCell = tr.insertCell();
+                modeCell.textContent = item.readonly ? '只读' : '读写';
+                const statusCell = tr.insertCell();
+                const badge = document.createElement('span');
+                badge.className = 'nas-status-badge nas-status-badge--' + stateName;
+                badge.textContent = {mounted:'已挂载', waiting:'待重连', error:'异常', stopped:'已卸载'}[stateName];
+                statusCell.append(badge);
+                if (item.last_error) {
+                    const detail = document.createElement('small');
+                    detail.className = 'nas-status-detail';
+                    detail.textContent = item.last_error;
+                    detail.title = item.last_error;
+                    statusCell.append(detail);
+                }
+                const timeCell = tr.insertCell();
+                for (const [label, value] of [['检查',item.last_checked_at], ['恢复',item.last_recovered_at]]) {
+                    const line = document.createElement('span');
+                    line.className = 'nas-row-time';
+                    const caption = document.createElement('small');
+                    caption.textContent = label;
+                    line.append(caption, document.createTextNode(formatHealthTime(value)));
+                    timeCell.append(line);
                 }
                 const cell = tr.insertCell();
-                function button(label, run) {
+                cell.className = 'nas-actions-cell';
+                const actions = document.createElement('div');
+                actions.className = 'nas-row-actions';
+                cell.append(actions);
+                function button(label, run, kind = '') {
                     const b = document.createElement('button');
-                    b.className = 'btn';
+                    b.className = 'btn nas-action-btn' + (kind ? ' nas-action-btn--' + kind : '');
                     b.textContent = label;
                     b.onclick = run;
-                    cell.append(b);
+                    actions.append(b);
                 }
                 if (!item.mounted && !item.enabled) button('编辑', () => {
                     for (const k of ['app_id','host','share','username','protocol']) nasForm.elements[k].value = item[k];
@@ -4594,12 +4635,20 @@ function formatTime(iso) {
                     nasProtocol();
                 });
                 for (const [action,label] of Object.entries({mount:'挂载',check:'检测容量',unmount:'卸载',delete:'删除'})) {
-                    if ((action==='mount' && item.mounted) || (action==='check' && !item.mounted)) continue;
+                    if ((action==='mount' && item.mounted) || (action==='check' && !item.mounted)
+                        || (action==='unmount' && !item.mounted && !item.enabled)) continue;
                     button(label, () => {
                         if (action==='check' || confirm('确认'+label+' '+item.app_id+' 的 NAS 配置？'))
                             changeStorage({action,app_id:item.app_id});
-                    });
+                    }, action === 'delete' ? 'danger' : action === 'mount' ? 'primary' : '');
                 }
+            }
+            for (const [name, count] of Object.entries(counts)) $('#nas-count-' + name).textContent = String(count);
+            if (!data.items.length) {
+                const empty = rows.insertRow().insertCell();
+                empty.colSpan = 6;
+                empty.className = 'nas-empty-state';
+                empty.textContent = '暂无 NAS 配置。请先在上方选择微应用并保存连接。';
             }
             if (!data.apps.length) nasResult.textContent = '暂无可分配的 Bubblewrap Python 应用';
         } catch (e) { nasResult.textContent = e.message; }
@@ -4607,10 +4656,20 @@ function formatTime(iso) {
     async function changeStorage(data) {
         if (nasForm.dataset.busy) return;
         nasForm.dataset.busy = '1';
+        const saving = data.action === 'save';
+        nasSaveButton.disabled = true;
+        if (saving) {
+            nasSaveButton.textContent = '正在保存并挂载…';
+        }
         nasResult.textContent = '正在处理…';
         try { nasResult.textContent = (await api('POST','/admin/storage',data)).message; }
         catch (e) { nasResult.textContent = e.message; }
-        finally { delete nasForm.dataset.busy; await loadStorage(); }
+        finally {
+            delete nasForm.dataset.busy;
+            nasSaveButton.textContent = '保存并挂载';
+            nasSaveButton.disabled = false;
+            await loadStorage();
+        }
     }
     nasForm.elements.protocol.onchange = nasProtocol;
     nasForm.onsubmit = event => {

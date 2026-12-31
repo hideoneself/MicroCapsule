@@ -7,6 +7,7 @@ import stat
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import uuid
 import ast
 import tempfile
@@ -29,6 +30,23 @@ from app.services.scanner import scan_directory
 
 MAX_APP_UPLOAD_SIZE = 100 * 1024 * 1024
 _APP_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z')
+
+
+def _carry_sqlite_databases(previous: Path, staged: Path):
+    """Keep top-level SQLite app state when replacing a Python application."""
+    for source in previous.glob('*.sqlite3'):
+        if source.is_symlink() or not source.is_file():
+            raise HTTPException(400, '应用数据库路径无效')
+        target = staged / source.name
+        if target.exists() or target.is_symlink():
+            raise HTTPException(400, '更新包不得包含已有应用数据库')
+        try:
+            with sqlite3.connect(source.as_uri() + '?mode=ro', uri=True) as old, sqlite3.connect(target) as new:
+                old.backup(new)
+            os.chmod(target, 0o600)
+        except sqlite3.Error as exc:
+            target.unlink(missing_ok=True)
+            raise HTTPException(400, '无法保留应用数据库，更新已取消') from exc
 
 
 class _InstallSession:
@@ -182,6 +200,8 @@ def _replace(zip_path, metadata, runtime_type, db, user, upload_size, safe_filen
                     from app.services.docker_oci_runtime import DockerOCIRuntime
                     runtime = DockerOCIRuntime(db) if existing.runtime_type == 'oci' else DockerPythonRuntime(db)
                     runtime.remove(existing)
+                if runtime_type == 'python' and existing.runtime_type == 'python':
+                    _carry_sqlite_databases(final, temporary)
             if os.path.lexists(final):
                 backup = app_root / f'{app_id}.old{uuid.uuid4().hex}'
                 os.replace(final, backup)
