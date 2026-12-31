@@ -1,8 +1,8 @@
 # 微舱（MicroCapsule）离线微应用托管平台
 
-[下载 2.0.1 PostgreSQL 19 Web 向导离线安装包和代码升级包](https://github.com/hideoneself/MicroCapsule/releases/tag/v2.0.1-pg19) · [安装说明](docs/postgresql19.md)
+[下载 2.0.6 PostgreSQL 19 Web 向导完整离线安装包和代码升级包](https://github.com/hideoneself/MicroCapsule/releases/tag/v2.0.6-pg19) · [安装说明](docs/postgresql19.md)
 
-当前源码版本为 2.0.6；最新公开离线安装包仍为 2.0.1。完整包供全新安装；已有平台请使用签名代码升级包，不能用完整安装包覆盖。
+当前源码及完整离线安装包版本为 2.0.6。完整包供全新安装；已有平台请使用签名代码升级包，不能用完整安装包覆盖。代码升级要求与现有平台的依赖锁一致。
 
 2.0.6 在更新 Python 微应用时保留应用目录顶层的 SQLite 数据库，并拒绝更新包覆盖已有数据库。
 

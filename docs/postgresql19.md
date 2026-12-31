@@ -1,4 +1,4 @@
-# 微舱 2.0.1 · PostgreSQL 19 Web 向导离线安装
+# 微舱 2.0.6 · PostgreSQL 19 Web 向导离线安装
 
 适用于全新 Ubuntu Server 24.04 amd64、systemd、Python 3.12 和 OpenSSL 3。安装前创建虚拟机快照，保持 AppArmor 启用。向导可选择本机或外部 PostgreSQL 19。本机模式创建 19/main 集群、micro 普通数据库角色及 microcapsule 数据库，通过 Unix socket 和 peer 认证连接；外部模式使用现有空库，不在平台服务器上创建数据库集群。
 
@@ -12,7 +12,7 @@
 在该目录执行下列命令。任何校验失败时停止安装。
 
 ```bash
-name=MicroCapsule-2.0.1-PG19-Ubuntu24.04-amd64-20261227
+name=MicroCapsule-2.0.6-PG19-Ubuntu24.04-amd64-20270101
 sha256sum prod-1.pub
 sha256sum -c "$name.tar.gz.sha256"
 (printf '302a300506032b6570032100' | python3 -c 'import sys;sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))'; base64 -d prod-1.pub) > prod-1.der
@@ -77,3 +77,5 @@ sudo -u micro pg_dump -Fc microcapsule > "$dump" && pg_restore -f /dev/null "$du
 1.9.8 完整包已在空白 Ubuntu 24.04 虚拟机 `10.10.10.153` 完成断网 Web 向导首次安装：验签、文件清单、PostgreSQL 19、迁移 021、管理员登录、微应用预检与启停访问、NAS 组件及重启后的健康检查均通过。DHCP 在重启后会恢复默认网关；验收时已再次临时移除。`10.10.10.236` 已使用匹配既有依赖锁的签名兼容代码包升级至 1.9.8，并验证 NAS 挂载和 `torrent-manager` 访问。
 
 1.10.0 的应用详情页和资源接口已在 `10.10.10.236` 通过签名代码升级，服务、数据库健康检查及授权资源接口验证通过。完整离线包随后在恢复空白快照的 Ubuntu 24.04 测试机 `10.10.10.153` 完成断网 Web 向导首次安装验收：外层与内层验签、文件清单、PostgreSQL 19、迁移 021、管理员登录、应用上传预检、启动与访问、资源接口、运行中保存策略、NAS 组件及重启后的服务自启和应用再次启停均通过。测试机目前仍无默认路由；DHCP 重启后会重新添加默认路由，需要再次临时移除或在网络层持久阻断。
+
+2.0.6 完整包已在恢复空白快照的 Ubuntu 24.04 amd64 测试机 `10.10.10.153` 完成断网 Web 向导首次安装：外层与内层签名、SHA256 文件清单、本机 PostgreSQL 19、迁移 021、管理员登录、NAS 组件、局域网访问，以及重启后的服务自启和健康接口均通过。安装期间无 IPv4/IPv6 默认路由；重启后 DHCP 恢复默认路由。2.0.6 的微应用 SQLite 数据保留逻辑另有单元测试，尚未作为本次首次安装验收的一部分进行微应用升级实测。
